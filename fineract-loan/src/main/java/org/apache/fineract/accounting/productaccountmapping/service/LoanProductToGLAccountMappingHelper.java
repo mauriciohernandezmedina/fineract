@@ -39,6 +39,7 @@ import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.portfolio.PortfolioProductType;
 import org.apache.fineract.portfolio.charge.domain.ChargeRepositoryWrapper;
+import org.apache.fineract.portfolio.loanproduct.LoanProductConstants;
 import org.apache.fineract.portfolio.paymenttype.domain.PaymentTypeRepository;
 import org.springframework.stereotype.Component;
 
@@ -264,6 +265,24 @@ public class LoanProductToGLAccountMappingHelper extends ProductToGLAccountMappi
             break;
         }
 
+        if (accountingRuleType != null && accountingRuleType != AccountingRuleType.NONE) {
+            final Long intermediationIncomeAccountId = this.fromApiJsonHelper
+                    .extractLongNamed(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), element);
+            if (intermediationIncomeAccountId != null) {
+                changes.put(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), intermediationIncomeAccountId);
+            }
+            final Long rediscountLiabilityAccountId = this.fromApiJsonHelper
+                    .extractLongNamed(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), element);
+            if (rediscountLiabilityAccountId != null) {
+                changes.put(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), rediscountLiabilityAccountId);
+            }
+            final Long rediscountInterestExpenseAccountId = this.fromApiJsonHelper
+                    .extractLongNamed(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(), element);
+            if (rediscountInterestExpenseAccountId != null) {
+                changes.put(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(), rediscountInterestExpenseAccountId);
+            }
+        }
+
         return changes;
     }
 
@@ -366,6 +385,37 @@ public class LoanProductToGLAccountMappingHelper extends ProductToGLAccountMappi
                 // liabilities
                 mergeLoanToLiabilityAccountMappingChanges(element, LoanProductAccountingParams.OVERPAYMENT.getValue(), loanProductId,
                         CashAccountsForLoan.OVERPAYMENT.getValue(), CashAccountsForLoan.OVERPAYMENT.toString(), changes);
+
+                // rediscounted loans
+                final Boolean isRediscountedCash = this.fromApiJsonHelper
+                        .extractBooleanNamed(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME, element);
+                if (Boolean.FALSE.equals(isRediscountedCash)) {
+                    deleteProductToGLAccountMapping(loanProductId, PortfolioProductType.LOAN,
+                            CashAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.getValue());
+                    deleteProductToGLAccountMapping(loanProductId, PortfolioProductType.LOAN,
+                            CashAccountsForLoan.REDISCOUNT_LIABILITY.getValue());
+                    deleteProductToGLAccountMapping(loanProductId, PortfolioProductType.LOAN,
+                            CashAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE.getValue());
+                } else {
+                    if (this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(),
+                            element)) {
+                        mergeLoanToIncomeAccountMappingChanges(element,
+                                LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), loanProductId,
+                                CashAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.getValue(),
+                                CashAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.toString(), changes);
+                    }
+                    if (this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), element)) {
+                        mergeLoanToLiabilityAccountMappingChanges(element, LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(),
+                                loanProductId, CashAccountsForLoan.REDISCOUNT_LIABILITY.getValue(),
+                                CashAccountsForLoan.REDISCOUNT_LIABILITY.toString(), changes);
+                    }
+                    if (this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(),
+                            element)) {
+                        mergeLoanToExpenseAccountMappingChanges(element, LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(),
+                                loanProductId, CashAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE.getValue(),
+                                CashAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE.toString(), changes);
+                    }
+                }
             break;
             case ACCRUAL_UPFRONT:
                 // fall through to periodic accrual
@@ -468,6 +518,37 @@ public class LoanProductToGLAccountMappingHelper extends ProductToGLAccountMappi
                     mergeLoanToLiabilityAccountMappingChanges(element, LoanProductAccountingParams.DEFERRED_INCOME_LIABILITY.getValue(),
                             loanProductId, AccrualAccountsForLoan.DEFERRED_INCOME_LIABILITY.getValue(),
                             AccrualAccountsForLoan.DEFERRED_INCOME_LIABILITY.toString(), changes);
+                }
+
+                // rediscounted loans
+                final Boolean isRediscountedAccrual = this.fromApiJsonHelper
+                        .extractBooleanNamed(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME, element);
+                if (Boolean.FALSE.equals(isRediscountedAccrual)) {
+                    deleteProductToGLAccountMapping(loanProductId, PortfolioProductType.LOAN,
+                            AccrualAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.getValue());
+                    deleteProductToGLAccountMapping(loanProductId, PortfolioProductType.LOAN,
+                            AccrualAccountsForLoan.REDISCOUNT_LIABILITY.getValue());
+                    deleteProductToGLAccountMapping(loanProductId, PortfolioProductType.LOAN,
+                            AccrualAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE.getValue());
+                } else {
+                    if (this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(),
+                            element)) {
+                        mergeLoanToIncomeAccountMappingChanges(element,
+                                LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), loanProductId,
+                                AccrualAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.getValue(),
+                                AccrualAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.toString(), changes);
+                    }
+                    if (this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), element)) {
+                        mergeLoanToLiabilityAccountMappingChanges(element, LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(),
+                                loanProductId, AccrualAccountsForLoan.REDISCOUNT_LIABILITY.getValue(),
+                                AccrualAccountsForLoan.REDISCOUNT_LIABILITY.toString(), changes);
+                    }
+                    if (this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(),
+                            element)) {
+                        mergeLoanToExpenseAccountMappingChanges(element, LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(),
+                                loanProductId, AccrualAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE.getValue(),
+                                AccrualAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE.toString(), changes);
+                    }
                 }
             break;
         }

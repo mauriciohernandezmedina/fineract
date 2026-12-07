@@ -177,6 +177,9 @@ public class AccountingProcessorHelper {
 
             transaction.setLoanToLoanTransfer(loanTxnDto.isLoanToLoanTransfer());
             transaction.setChargeTaxPayments(chargeTaxPayments);
+            transaction.setRediscountSimultaneousDisbursement(loanTxnDto.isRediscountSimultaneousDisbursement());
+            transaction.setRediscountFundedInterest(loanTxnDto.getRediscountFundedInterest());
+            transaction.setRediscountIntermediationInterest(loanTxnDto.getRediscountIntermediationInterest());
             newLoanTransactions.add(transaction);
         }
 

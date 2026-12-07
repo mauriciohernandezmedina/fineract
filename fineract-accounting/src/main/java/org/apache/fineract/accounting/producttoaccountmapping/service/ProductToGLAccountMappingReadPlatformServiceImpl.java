@@ -70,6 +70,9 @@ public class ProductToGLAccountMappingReadPlatformServiceImpl implements Product
             for (final ProductToGLAccountMapping mapping : mappings) {
 
                 final CashAccountsForLoan glAccountForLoan = CashAccountsForLoan.fromInt(mapping.getFinancialAccountType());
+                if (glAccountForLoan == null) {
+                    continue;
+                }
 
                 final GLAccountData gLAccountData = new GLAccountData().setId(mapping.getGlAccount().getId())
                         .setName(mapping.getGlAccount().getName()).setGlCode(mapping.getGlAccount().getGlCode());
@@ -112,6 +115,12 @@ public class ProductToGLAccountMappingReadPlatformServiceImpl implements Product
                 } else if (glAccountForLoan.equals(CashAccountsForLoan.INCOME_FROM_GOODWILL_CREDIT_PENALTY)) {
                     accountMappingDetails.put(LoanProductAccountingDataParams.INCOME_FROM_GOODWILL_CREDIT_PENALTY.getValue(),
                             gLAccountData);
+                } else if (glAccountForLoan.equals(CashAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME)) {
+                    accountMappingDetails.put(LoanProductAccountingDataParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), gLAccountData);
+                } else if (glAccountForLoan.equals(CashAccountsForLoan.REDISCOUNT_LIABILITY)) {
+                    accountMappingDetails.put(LoanProductAccountingDataParams.REDISCOUNT_LIABILITY.getValue(), gLAccountData);
+                } else if (glAccountForLoan.equals(CashAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE)) {
+                    accountMappingDetails.put(LoanProductAccountingDataParams.REDISCOUNT_INTEREST_EXPENSE.getValue(), gLAccountData);
                 }
 
             }
@@ -120,6 +129,9 @@ public class ProductToGLAccountMappingReadPlatformServiceImpl implements Product
 
             for (ProductToGLAccountMapping mapping : mappings) {
                 final AccrualAccountsForLoan glAccountForLoan = AccrualAccountsForLoan.fromInt(mapping.getFinancialAccountType());
+                if (glAccountForLoan == null) {
+                    continue;
+                }
 
                 final GLAccountData gLAccountData = new GLAccountData().setId(mapping.getGlAccount().getId())
                         .setName(mapping.getGlAccount().getName()).setGlCode(mapping.getGlAccount().getGlCode());
@@ -176,6 +188,12 @@ public class ProductToGLAccountMappingReadPlatformServiceImpl implements Product
                     accountMappingDetails.put(LoanProductAccountingDataParams.BUY_DOWN_EXPENSE.getValue(), gLAccountData);
                 } else if (glAccountForLoan.equals(AccrualAccountsForLoan.INCOME_FROM_BUY_DOWN)) {
                     accountMappingDetails.put(LoanProductAccountingDataParams.INCOME_FROM_BUY_DOWN.getValue(), gLAccountData);
+                } else if (glAccountForLoan.equals(AccrualAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME)) {
+                    accountMappingDetails.put(LoanProductAccountingDataParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), gLAccountData);
+                } else if (glAccountForLoan.equals(AccrualAccountsForLoan.REDISCOUNT_LIABILITY)) {
+                    accountMappingDetails.put(LoanProductAccountingDataParams.REDISCOUNT_LIABILITY.getValue(), gLAccountData);
+                } else if (glAccountForLoan.equals(AccrualAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE)) {
+                    accountMappingDetails.put(LoanProductAccountingDataParams.REDISCOUNT_INTEREST_EXPENSE.getValue(), gLAccountData);
                 }
             }
 

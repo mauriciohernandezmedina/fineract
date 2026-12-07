@@ -221,4 +221,9 @@ public interface LoanApiConstants {
     String dateValueParameterName = "dateValue";
     String isSpecificToInstallmentParameterName = "isSpecificToInstallment";
 
+    // Rediscounted loans
+    String isRediscountedParameterName = "isRediscounted";
+    String rediscountFundingRateParameterName = "rediscountFundingRate";
+    String rediscountSimultaneousDisbursementParameterName = "rediscountSimultaneousDisbursement";
+
 }

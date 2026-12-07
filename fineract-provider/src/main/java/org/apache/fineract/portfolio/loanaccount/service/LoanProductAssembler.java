@@ -334,11 +334,20 @@ public class LoanProductAssembler {
         final boolean merchantBuyDownFee = command
                 .booleanPrimitiveValueOfParameterNamed(LoanProductConstants.MERCHANT_BUY_DOWN_FEE_PARAM_NAME);
 
-        return new LoanProduct(fund, loanTransactionProcessingStrategy, loanProductPaymentAllocationRules, loanProductCreditAllocationRules,
-                name, shortName, description, currency, principal, minPrincipal, maxPrincipal, interestRatePerPeriod,
-                minInterestRatePerPeriod, maxInterestRatePerPeriod, interestFrequencyType, annualInterestRate, interestMethod,
-                interestCalculationPeriodMethod, allowPartialPeriodInterestCalculation, repaymentEvery, repaymentFrequencyType,
-                numberOfRepayments, minNumberOfRepayments, maxNumberOfRepayments, graceOnPrincipalPayment,
+        final boolean isRediscounted = Boolean.TRUE
+                .equals(command.booleanObjectValueOfParameterNamed(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME));
+        final BigDecimal rediscountFundingRate = isRediscounted
+                ? command.bigDecimalValueOfParameterNamed(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME)
+                : null;
+        final Boolean rediscountSimultaneousByDefaultObj = command
+                .booleanObjectValueOfParameterNamed(LoanProductConstants.REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME);
+        final boolean rediscountSimultaneousByDefault = rediscountSimultaneousByDefaultObj == null || rediscountSimultaneousByDefaultObj;
+
+        final LoanProduct loanProduct = new LoanProduct(fund, loanTransactionProcessingStrategy, loanProductPaymentAllocationRules,
+                loanProductCreditAllocationRules, name, shortName, description, currency, principal, minPrincipal, maxPrincipal,
+                interestRatePerPeriod, minInterestRatePerPeriod, maxInterestRatePerPeriod, interestFrequencyType, annualInterestRate,
+                interestMethod, interestCalculationPeriodMethod, allowPartialPeriodInterestCalculation, repaymentEvery,
+                repaymentFrequencyType, numberOfRepayments, minNumberOfRepayments, maxNumberOfRepayments, graceOnPrincipalPayment,
                 recurringMoratoriumOnPrincipalPeriods, graceOnInterestPayment, graceOnInterestCharged, amortizationMethod,
                 inArrearsTolerance, productCharges, accountingRuleType, includeInBorrowerCycle, startDate, closeDate, externalId,
                 useBorrowerCycle, loanProductBorrowerCycleVariations, multiDisburseLoan, maxTrancheCount, outstandingLoanBalance,
@@ -357,6 +366,10 @@ public class LoanProductAssembler {
                 daysInYearCustomStrategy, enableIncomeCapitalization, capitalizedIncomeCalculationType, capitalizedIncomeStrategy,
                 capitalizedIncomeType, enableBuyDownFee, buyDownFeeCalculationType, buyDownFeeStrategy, buyDownFeeIncomeType,
                 merchantBuyDownFee, allowFullTermForTranche);
+        loanProduct.setRediscounted(isRediscounted);
+        loanProduct.setRediscountFundingRate(rediscountFundingRate);
+        loanProduct.setRediscountSimultaneousByDefault(rediscountSimultaneousByDefault);
+        return loanProduct;
 
     }
 

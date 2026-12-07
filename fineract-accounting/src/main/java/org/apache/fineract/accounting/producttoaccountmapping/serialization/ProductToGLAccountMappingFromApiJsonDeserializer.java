@@ -130,6 +130,24 @@ public final class ProductToGLAccountMappingFromApiJsonDeserializer {
             baseDataValidator.reset().parameter(LoanProductAccountingParams.TRANSFERS_SUSPENSE.getValue())
                     .value(transfersInSuspenseAccountId).notNull().integerGreaterThanZero();
 
+            final Boolean isRediscounted = this.fromApiJsonHelper.extractBooleanNamed("isRediscounted", element);
+            if (Boolean.TRUE.equals(isRediscounted)) {
+                final Long intermediationIncomeAccountId = this.fromApiJsonHelper
+                        .extractLongNamed(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), element);
+                baseDataValidator.reset().parameter(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue())
+                        .value(intermediationIncomeAccountId).notNull().integerGreaterThanZero();
+
+                final Long rediscountLiabilityAccountId = this.fromApiJsonHelper
+                        .extractLongNamed(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), element);
+                baseDataValidator.reset().parameter(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue())
+                        .value(rediscountLiabilityAccountId).notNull().integerGreaterThanZero();
+
+                final Long rediscountInterestExpenseAccountId = this.fromApiJsonHelper
+                        .extractLongNamed(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(), element);
+                baseDataValidator.reset().parameter(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue())
+                        .value(rediscountInterestExpenseAccountId).notNull().integerGreaterThanZero();
+            }
+
         }
 
         if (AccountingValidations.isAccrualBasedAccounting(accountingRuleType)) {

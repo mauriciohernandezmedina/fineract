@@ -136,6 +136,26 @@ public class ProductToGLAccountMappingWritePlatformServiceImpl implements Produc
                 this.loanProductToGLAccountMappingHelper.saveLoanToLiabilityAccountMapping(element,
                         LoanProductAccountingParams.OVERPAYMENT.getValue(), loanProductId, CashAccountsForLoan.OVERPAYMENT.getValue());
 
+                // rediscounted loans
+                final Boolean isRediscountedCash = this.fromApiJsonHelper
+                        .extractBooleanNamed(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME, element);
+                if (Boolean.TRUE.equals(isRediscountedCash)
+                        || this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(),
+                                element)
+                        || this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), element)
+                        || this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(),
+                                element)) {
+                    this.loanProductToGLAccountMappingHelper.saveLoanToIncomeAccountMapping(element,
+                            LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), loanProductId,
+                            CashAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.getValue());
+                    this.loanProductToGLAccountMappingHelper.saveLoanToLiabilityAccountMapping(element,
+                            LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), loanProductId,
+                            CashAccountsForLoan.REDISCOUNT_LIABILITY.getValue());
+                    this.loanProductToGLAccountMappingHelper.saveLoanToExpenseAccountMapping(element,
+                            LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(), loanProductId,
+                            CashAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE.getValue());
+                }
+
                 // advanced accounting mappings
                 this.loanProductToGLAccountMappingHelper.savePaymentChannelToFundSourceMappings(command, element, loanProductId, null);
                 this.loanProductToGLAccountMappingHelper.saveChargesToIncomeAccountMappings(command, element, loanProductId, null);
@@ -233,6 +253,26 @@ public class ProductToGLAccountMappingWritePlatformServiceImpl implements Produc
                 this.loanProductToGLAccountMappingHelper.saveLoanToLiabilityAccountMapping(element,
                         LoanProductAccountingParams.DEFERRED_INCOME_LIABILITY.getValue(), loanProductId,
                         AccrualAccountsForLoan.DEFERRED_INCOME_LIABILITY.getValue());
+
+                // rediscounted loans
+                final Boolean isRediscountedAccrual = this.fromApiJsonHelper
+                        .extractBooleanNamed(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME, element);
+                if (Boolean.TRUE.equals(isRediscountedAccrual)
+                        || this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(),
+                                element)
+                        || this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), element)
+                        || this.fromApiJsonHelper.parameterExists(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(),
+                                element)) {
+                    this.loanProductToGLAccountMappingHelper.saveLoanToIncomeAccountMapping(element,
+                            LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), loanProductId,
+                            AccrualAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.getValue());
+                    this.loanProductToGLAccountMappingHelper.saveLoanToLiabilityAccountMapping(element,
+                            LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), loanProductId,
+                            AccrualAccountsForLoan.REDISCOUNT_LIABILITY.getValue());
+                    this.loanProductToGLAccountMappingHelper.saveLoanToExpenseAccountMapping(element,
+                            LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue(), loanProductId,
+                            AccrualAccountsForLoan.REDISCOUNT_INTEREST_EXPENSE.getValue());
+                }
 
                 // advanced accounting mappings
                 this.loanProductToGLAccountMappingHelper.savePaymentChannelToFundSourceMappings(command, element, loanProductId, null);

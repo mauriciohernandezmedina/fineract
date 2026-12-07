@@ -185,4 +185,9 @@ public interface LoanProductConstants {
     String BUY_DOWN_FEE_STRATEGY_PARAM_NAME = "buyDownFeeStrategy";
     String BUY_DOWN_FEE_INCOME_TYPE_PARAM_NAME = "buyDownFeeIncomeType";
     String MERCHANT_BUY_DOWN_FEE_PARAM_NAME = "merchantBuyDownFee";
+
+    // Rediscounted loans
+    String IS_REDISCOUNTED_PARAM_NAME = "isRediscounted";
+    String REDISCOUNT_FUNDING_RATE_PARAM_NAME = "rediscountFundingRate";
+    String REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME = "rediscountSimultaneousByDefault";
 }

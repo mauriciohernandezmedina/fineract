@@ -1,0 +1,128 @@
+<?xml version="1.1" encoding="UTF-8" standalone="no"?>
+<!--
+
+    Licensed to the Apache Software Foundation (ASF) under one
+    or more contributor license agreements. See the NOTICE file
+    distributed with this work for additional information
+    regarding copyright ownership. The ASF licenses this file
+    to you under the Apache License, Version 2.0 (the
+    "License"); you may not use this file except in compliance
+    with the License. You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing,
+    software distributed under the License is distributed on an
+    "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+    KIND, either express or implied. See the License for the
+    specific language governing permissions and limitations
+    under the License.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.6.xsd">
+
+    <changeSet id="fac-fundevi-rediscounted-loans-0003" author="fac-fundevi" context="postgresql">
+        <sql>
+            ALTER TABLE m_product_loan
+                ADD COLUMN IF NOT EXISTS is_rediscounted BOOLEAN NOT NULL DEFAULT FALSE,
+                ADD COLUMN IF NOT EXISTS rediscount_funding_rate DECIMAL(19,6) NULL,
+                ADD COLUMN IF NOT EXISTS rediscount_simultaneous_by_default BOOLEAN NOT NULL DEFAULT TRUE;
+
+            ALTER TABLE m_loan
+                ADD COLUMN IF NOT EXISTS is_rediscounted BOOLEAN NOT NULL DEFAULT FALSE,
+                ADD COLUMN IF NOT EXISTS rediscount_funding_rate DECIMAL(19,6) NULL,
+                ADD COLUMN IF NOT EXISTS rediscount_simultaneous_disbursement BOOLEAN NOT NULL DEFAULT FALSE;
+
+            CREATE TABLE IF NOT EXISTS m_loan_rediscount_rate_history (
+                id BIGSERIAL PRIMARY KEY,
+                loan_id BIGINT NOT NULL REFERENCES m_loan(id),
+                effective_from_date DATE NOT NULL,
+                funding_annual_rate DECIMAL(19,6) NOT NULL,
+                client_annual_rate DECIMAL(19,6) NOT NULL,
+                pass_to_client BOOLEAN NOT NULL DEFAULT FALSE,
+                created_by BIGINT NULL,
+                created_on_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_loan_rediscount_rate_hist_loan_date
+                ON m_loan_rediscount_rate_history (loan_id, effective_from_date);
+
+            CREATE TABLE IF NOT EXISTS m_loan_rediscount_obligation (
+                id BIGSERIAL PRIMARY KEY,
+                loan_id BIGINT NOT NULL UNIQUE REFERENCES m_loan(id),
+                fund_id BIGINT NULL REFERENCES m_fund(id),
+                status_enum SMALLINT NOT NULL,
+                activation_mode VARCHAR(30) NOT NULL,
+                activated_on_date DATE NULL,
+                principal_amount DECIMAL(19,6) NOT NULL,
+                principal_paid DECIMAL(19,6) NOT NULL DEFAULT 0,
+                principal_outstanding DECIMAL(19,6) NOT NULL,
+                interest_charged DECIMAL(19,6) NOT NULL DEFAULT 0,
+                interest_paid DECIMAL(19,6) NOT NULL DEFAULT 0,
+                interest_outstanding DECIMAL(19,6) NOT NULL DEFAULT 0,
+                current_funding_rate DECIMAL(19,6) NOT NULL,
+                activation_journal_tx_id VARCHAR(60) NULL,
+                version INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS m_loan_rediscount_installment (
+                id BIGSERIAL PRIMARY KEY,
+                obligation_id BIGINT NOT NULL REFERENCES m_loan_rediscount_obligation(id) ON DELETE CASCADE,
+                installment_number INTEGER NOT NULL,
+                from_date DATE NOT NULL,
+                due_date DATE NOT NULL,
+                principal_amount DECIMAL(19,6) NOT NULL,
+                principal_completed_derived DECIMAL(19,6) NOT NULL DEFAULT 0,
+                interest_charged DECIMAL(19,6) NOT NULL,
+                interest_completed_derived DECIMAL(19,6) NOT NULL DEFAULT 0,
+                funding_annual_rate DECIMAL(19,6) NOT NULL,
+                obligations_met BOOLEAN NOT NULL DEFAULT FALSE,
+                obligations_met_on_date DATE NULL,
+                UNIQUE (obligation_id, installment_number)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_loan_rediscount_inst_due_met
+                ON m_loan_rediscount_installment (due_date, obligations_met);
+
+            CREATE TABLE IF NOT EXISTS m_loan_rediscount_transaction (
+                id BIGSERIAL PRIMARY KEY,
+                obligation_id BIGINT NOT NULL REFERENCES m_loan_rediscount_obligation(id) ON DELETE CASCADE,
+                transaction_type_enum SMALLINT NOT NULL,
+                transaction_date DATE NOT NULL,
+                amount DECIMAL(19,6) NOT NULL,
+                principal_portion DECIMAL(19,6) NOT NULL DEFAULT 0,
+                interest_portion DECIMAL(19,6) NOT NULL DEFAULT 0,
+                outstanding_loan_balance_derived DECIMAL(19,6) NOT NULL DEFAULT 0,
+                payment_detail_id BIGINT NULL REFERENCES m_payment_detail(id),
+                journal_transaction_id VARCHAR(60) NULL,
+                batch_reference VARCHAR(100) NULL,
+                recalculation_strategy VARCHAR(30) NULL,
+                is_reversed BOOLEAN NOT NULL DEFAULT FALSE,
+                note VARCHAR(500) NULL,
+                created_on_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'portfolio', 'READ_LOANREDISCOUNT', 'LOANREDISCOUNT', 'READ', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'READ_LOANREDISCOUNT');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'portfolio', 'ACTIVATE_LOANREDISCOUNT', 'LOANREDISCOUNT', 'ACTIVATE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'ACTIVATE_LOANREDISCOUNT');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'portfolio', 'PAY_LOANREDISCOUNT', 'LOANREDISCOUNT', 'PAY', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'PAY_LOANREDISCOUNT');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'portfolio', 'REVERSE_LOANREDISCOUNT', 'LOANREDISCOUNT', 'REVERSE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'REVERSE_LOANREDISCOUNT');
+
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'portfolio', 'CHANGERATE_LOANREDISCOUNT', 'LOANREDISCOUNT', 'CHANGERATE', false
+            WHERE NOT EXISTS (SELECT 1 FROM m_permission WHERE code = 'CHANGERATE_LOANREDISCOUNT');
+        </sql>
+    </changeSet>
+</databaseChangeLog>

@@ -435,6 +435,18 @@ public class Loan extends AbstractAuditableWithUTCDateTimeCustom<Long> {
     @Column(name = "repayment_start_date_type_enum")
     private RepaymentStartDateType repaymentStartDateType;
 
+    @Setter
+    @Column(name = "is_rediscounted", nullable = false)
+    private boolean isRediscounted = false;
+
+    @Setter
+    @Column(name = "rediscount_funding_rate", scale = 6, precision = 19)
+    private BigDecimal rediscountFundingRate;
+
+    @Setter
+    @Column(name = "rediscount_simultaneous_disbursement", nullable = false)
+    private boolean rediscountSimultaneousDisbursement = false;
+
     public static Loan newIndividualLoanApplication(final String accountNo, final Client client, final AccountType loanType,
             final LoanProduct loanProduct, final Fund fund, final Staff officer, final CodeValue loanPurpose,
             final LoanRepaymentScheduleTransactionProcessor transactionProcessingStrategy,

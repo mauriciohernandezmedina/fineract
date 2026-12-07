@@ -295,6 +295,10 @@ public class LoanAccountData {
     private StringEnumOptionData buyDownFeeIncomeType;
     private Boolean merchantBuyDownFee;
 
+    private Boolean isRediscounted;
+    private BigDecimal rediscountFundingRate;
+    private Boolean rediscountSimultaneousDisbursement;
+
     public static LoanAccountData importInstanceIndividual(EnumOptionData loanTypeEnumOption, Long clientId, Long productId,
             Long loanOfficerId, LocalDate submittedOnDate, Long fundId, BigDecimal principal, Integer numberOfRepayments,
             Integer repaymentEvery, EnumOptionData repaidEveryFrequencyEnums, Integer loanTermFrequency,
@@ -448,7 +452,9 @@ public class LoanAccountData {
                 .setRepaymentStartDateType(product.getRepaymentStartDateType())
                 .setInterestRecognitionOnDisbursementDate(product.isInterestRecognitionOnDisbursementDate())
                 .setDaysInYearCustomStrategyOptions(product.getDaysInYearCustomStrategyOptions())
-                .setDaysInYearCustomStrategy(product.getDaysInYearCustomStrategy());
+                .setDaysInYearCustomStrategy(product.getDaysInYearCustomStrategy()).setIsRediscounted(product.isRediscounted())
+                .setRediscountFundingRate(product.getRediscountFundingRate())
+                .setRediscountSimultaneousDisbursement(product.isRediscountSimultaneousByDefault());
     }
 
     /*
