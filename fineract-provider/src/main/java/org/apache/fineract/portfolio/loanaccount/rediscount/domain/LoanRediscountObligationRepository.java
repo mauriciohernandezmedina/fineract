@@ -31,12 +31,50 @@ public interface LoanRediscountObligationRepository extends JpaRepository<LoanRe
 
     @Query("""
             SELECT o FROM LoanRediscountObligation o
-            JOIN o.loan l
-            WHERE (:fundId IS NULL OR o.fund.id = :fundId)
-              AND (:productId IS NULL OR l.loanProduct.id = :productId)
+            WHERE o.statusEnum IN :statuses
+            ORDER BY o.id ASC
+            """)
+    List<LoanRediscountObligation> findByStatuses(@Param("statuses") Collection<Integer> statuses);
+
+    @Query("""
+            SELECT o FROM LoanRediscountObligation o
+            WHERE o.fund.id = :fundId
               AND o.statusEnum IN :statuses
             ORDER BY o.id ASC
             """)
-    List<LoanRediscountObligation> findFiltered(@Param("fundId") Long fundId, @Param("productId") Long productId,
-            @Param("statuses") Collection<Integer> statuses);
+    List<LoanRediscountObligation> findByStatusesAndFundId(@Param("statuses") Collection<Integer> statuses, @Param("fundId") Long fundId);
+
+    @Query("""
+            SELECT o FROM LoanRediscountObligation o
+            JOIN o.loan l
+            WHERE l.loanProduct.id = :productId
+              AND o.statusEnum IN :statuses
+            ORDER BY o.id ASC
+            """)
+    List<LoanRediscountObligation> findByStatusesAndProductId(@Param("statuses") Collection<Integer> statuses,
+            @Param("productId") Long productId);
+
+    @Query("""
+            SELECT o FROM LoanRediscountObligation o
+            JOIN o.loan l
+            WHERE o.fund.id = :fundId
+              AND l.loanProduct.id = :productId
+              AND o.statusEnum IN :statuses
+            ORDER BY o.id ASC
+            """)
+    List<LoanRediscountObligation> findByStatusesAndFundIdAndProductId(@Param("statuses") Collection<Integer> statuses,
+            @Param("fundId") Long fundId, @Param("productId") Long productId);
+
+    default List<LoanRediscountObligation> findFiltered(final Long fundId, final Long productId, final Collection<Integer> statuses) {
+        if (fundId != null && productId != null) {
+            return findByStatusesAndFundIdAndProductId(statuses, fundId, productId);
+        }
+        if (fundId != null) {
+            return findByStatusesAndFundId(statuses, fundId);
+        }
+        if (productId != null) {
+            return findByStatusesAndProductId(statuses, productId);
+        }
+        return findByStatuses(statuses);
+    }
 }

@@ -48,6 +48,49 @@ public class LoanRediscountScheduleCalculator {
     private static final BigDecimal MONTHS_IN_YEAR = BigDecimal.valueOf(12);
     private static final BigDecimal WEEKS_IN_YEAR = BigDecimal.valueOf(52);
 
+    public BigDecimal calculatePeriodicRate(final Loan loan, final BigDecimal fundingAnnualRate) {
+        if (fundingAnnualRate == null || fundingAnnualRate.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        final LoanProductRelatedDetail detail = resolveLoanDetail(loan);
+        final PeriodFrequencyType frequency = detail != null && detail.getRepaymentPeriodFrequencyType() != null
+                ? detail.getRepaymentPeriodFrequencyType()
+                : PeriodFrequencyType.MONTHS;
+        final int repayEvery = detail != null && detail.getRepayEvery() != null && detail.getRepayEvery() > 0 ? detail.getRepayEvery() : 1;
+        final BigDecimal annualFraction = fundingAnnualRate.divide(ONE_HUNDRED, MathContext.DECIMAL128);
+
+        return switch (frequency) {
+            case MONTHS -> annualFraction.multiply(BigDecimal.valueOf(repayEvery), MathContext.DECIMAL128).divide(MONTHS_IN_YEAR,
+                    MathContext.DECIMAL128);
+            case WEEKS -> annualFraction.multiply(BigDecimal.valueOf(repayEvery), MathContext.DECIMAL128).divide(WEEKS_IN_YEAR,
+                    MathContext.DECIMAL128);
+            case DAYS -> {
+                final int daysInYear = resolveDaysInYear(detail, loan != null ? loan.getDisbursementDate() : null);
+                yield annualFraction.multiply(BigDecimal.valueOf(repayEvery), MathContext.DECIMAL128).divide(BigDecimal.valueOf(daysInYear),
+                        MathContext.DECIMAL128);
+            }
+            case YEARS -> annualFraction.multiply(BigDecimal.valueOf(repayEvery), MathContext.DECIMAL128);
+            default -> annualFraction.multiply(BigDecimal.valueOf(repayEvery), MathContext.DECIMAL128).divide(MONTHS_IN_YEAR,
+                    MathContext.DECIMAL128);
+        };
+    }
+
+    public BigDecimal calculateLevelPayment(final BigDecimal principal, final BigDecimal periodicRate, final int numberOfInstallments,
+            final int scale) {
+        final RoundingMode roundingMode = MoneyHelper.getRoundingMode();
+        if (principal == null || principal.compareTo(BigDecimal.ZERO) <= 0 || numberOfInstallments <= 0) {
+            return BigDecimal.ZERO.setScale(scale, roundingMode);
+        }
+        if (periodicRate == null || periodicRate.compareTo(BigDecimal.ZERO) <= 0) {
+            return principal.divide(BigDecimal.valueOf(numberOfInstallments), MathContext.DECIMAL128).setScale(scale, roundingMode);
+        }
+        final BigDecimal onePlusR = BigDecimal.ONE.add(periodicRate, MathContext.DECIMAL128);
+        final BigDecimal pow = onePlusR.pow(numberOfInstallments, MathContext.DECIMAL128);
+        final BigDecimal numerator = principal.multiply(periodicRate, MathContext.DECIMAL128).multiply(pow, MathContext.DECIMAL128);
+        final BigDecimal denominator = pow.subtract(BigDecimal.ONE, MathContext.DECIMAL128);
+        return numerator.divide(denominator, MathContext.DECIMAL128).setScale(scale, roundingMode);
+    }
+
     public BigDecimal calculateInstallmentInterest(final Loan loan, final BigDecimal balance, final BigDecimal fundingAnnualRate,
             final LocalDate fromDate, final LocalDate dueDate) {
         final int scale = resolveScale(loan);
@@ -91,22 +134,35 @@ public class LoanRediscountScheduleCalculator {
 
     public List<LoanRediscountInstallment> buildInitialMirrorInstallments(final Loan loan, final LoanRediscountObligation obligation,
             final BigDecimal fundingAnnualRate) {
-        final MonetaryCurrency currency = loan.getCurrency();
         final List<LoanRepaymentScheduleInstallment> clientInstallments = loan.getRepaymentScheduleInstallments().stream()
                 .filter(inst -> !inst.isDownPayment() && !inst.isAdditional())
                 .sorted(Comparator.comparing(LoanRepaymentScheduleInstallment::getInstallmentNumber)).toList();
 
-        final List<LoanRediscountInstallment> result = new ArrayList<>(clientInstallments.size());
-        BigDecimal runningBalance = nonNull(obligation.getPrincipalAmount());
+        final int count = clientInstallments.size();
+        final List<LoanRediscountInstallment> result = new ArrayList<>(count);
+        if (count == 0) {
+            return result;
+        }
 
-        for (final LoanRepaymentScheduleInstallment clientInst : clientInstallments) {
-            final BigDecimal principal = clientInst.getPrincipal(currency).getAmount();
-            final BigDecimal interest = calculateInstallmentInterest(loan, runningBalance, fundingAnnualRate, clientInst.getFromDate(),
-                    clientInst.getDueDate());
+        final int scale = resolveScale(loan);
+        final RoundingMode roundingMode = MoneyHelper.getRoundingMode();
+        BigDecimal remainingBalance = nonNull(obligation.getPrincipalAmount()).setScale(scale, roundingMode);
+        final BigDecimal periodicRate = calculatePeriodicRate(loan, fundingAnnualRate);
+        final BigDecimal pmt = calculateLevelPayment(remainingBalance, periodicRate, count, scale);
+
+        for (int i = 0; i < count; i++) {
+            final LoanRepaymentScheduleInstallment clientInst = clientInstallments.get(i);
+            final BigDecimal interest = computePeriodicInterest(remainingBalance, periodicRate, scale, roundingMode);
+            final BigDecimal principal;
+            if (i == count - 1) {
+                principal = remainingBalance;
+            } else {
+                principal = pmt.subtract(interest).max(BigDecimal.ZERO).min(remainingBalance).setScale(scale, roundingMode);
+            }
             final LoanRediscountInstallment mirror = LoanRediscountInstallment.createNew(obligation, clientInst.getInstallmentNumber(),
                     clientInst.getFromDate(), clientInst.getDueDate(), principal, interest, fundingAnnualRate);
             result.add(mirror);
-            runningBalance = runningBalance.subtract(principal).max(BigDecimal.ZERO);
+            remainingBalance = remainingBalance.subtract(principal).max(BigDecimal.ZERO);
         }
         return result;
     }
@@ -115,7 +171,6 @@ public class LoanRediscountScheduleCalculator {
             final LoanRediscountPrepaymentStrategy strategy) {
         final int scale = resolveScale(loan);
         final RoundingMode roundingMode = MoneyHelper.getRoundingMode();
-        final MathContext mc = MoneyHelper.getMathContext();
 
         final List<LoanRediscountInstallment> pending = obligation.getInstallments().stream().filter(inst -> !inst.isObligationsMet())
                 .sorted(Comparator.comparing(LoanRediscountInstallment::getInstallmentNumber)).toList();
@@ -124,7 +179,8 @@ public class LoanRediscountScheduleCalculator {
             return;
         }
 
-        final BigDecimal newOutstandingPrincipal = nonNull(obligation.getPrincipalOutstanding()).max(BigDecimal.ZERO);
+        final BigDecimal newOutstandingPrincipal = nonNull(obligation.getPrincipalOutstanding()).max(BigDecimal.ZERO).setScale(scale,
+                roundingMode);
         if (newOutstandingPrincipal.compareTo(BigDecimal.ZERO) == 0) {
             final LocalDate closedDate = DateUtils.getBusinessLocalDate();
             for (final LoanRediscountInstallment inst : pending) {
@@ -139,12 +195,41 @@ public class LoanRediscountScheduleCalculator {
         }
 
         switch (strategy) {
-            case SYNC_CLIENT_SCHEDULE -> applySyncClientSchedule(pending, loan, newOutstandingPrincipal, scale, roundingMode);
-            case REDUCE_TERM -> applyReduceTerm(pending, extraPrincipalPaid, newOutstandingPrincipal, scale, roundingMode);
-            case REDUCE_INSTALLMENT -> applyReduceInstallment(pending, newOutstandingPrincipal, scale, roundingMode, mc);
+            case SYNC_CLIENT_SCHEDULE -> {
+                applySyncClientSchedule(pending, loan, newOutstandingPrincipal, scale, roundingMode);
+                recalculatePendingInterests(pending, loan, newOutstandingPrincipal);
+            }
+            case REDUCE_TERM -> applyReduceTermPmt(pending, loan, obligation, newOutstandingPrincipal, scale, roundingMode);
+            case REDUCE_INSTALLMENT -> applyReduceInstallmentPmt(pending, loan, obligation, newOutstandingPrincipal, scale, roundingMode);
+        }
+    }
+
+    public void recalculateForRateChange(final LoanRediscountObligation obligation, final Loan loan, final int fromInstallmentNumber,
+            final BigDecimal newFundingAnnualRate) {
+        final int scale = resolveScale(loan);
+        final RoundingMode roundingMode = MoneyHelper.getRoundingMode();
+
+        final List<LoanRediscountInstallment> affected = obligation.getInstallments().stream()
+                .filter(inst -> !inst.isObligationsMet() && inst.getInstallmentNumber() >= fromInstallmentNumber)
+                .sorted(Comparator.comparing(LoanRediscountInstallment::getInstallmentNumber)).toList();
+
+        if (affected.isEmpty()) {
+            return;
         }
 
-        recalculatePendingInterests(pending, loan, newOutstandingPrincipal);
+        BigDecimal remainingBalance = BigDecimal.ZERO;
+        for (final LoanRediscountInstallment inst : affected) {
+            inst.setFundingAnnualRate(newFundingAnnualRate);
+            remainingBalance = remainingBalance.add(inst.getPrincipalOutstanding());
+        }
+        remainingBalance = remainingBalance.max(BigDecimal.ZERO).setScale(scale, roundingMode);
+        if (remainingBalance.compareTo(BigDecimal.ZERO) == 0) {
+            return;
+        }
+
+        final BigDecimal periodicRate = calculatePeriodicRate(loan, newFundingAnnualRate);
+        final BigDecimal newPmt = calculateLevelPayment(remainingBalance, periodicRate, affected.size(), scale);
+        amortizeLevelSchedule(affected, remainingBalance, periodicRate, newPmt, scale, roundingMode);
     }
 
     public void recalculatePendingInterests(final List<LoanRediscountInstallment> pendingInstallments, final Loan loan,
@@ -197,58 +282,78 @@ public class LoanRediscountScheduleCalculator {
         applyAllocatedPrincipals(pending, allocated, scale, roundingMode);
     }
 
-    private void applyReduceTerm(final List<LoanRediscountInstallment> pending, final BigDecimal extraPrincipalPaid,
-            final BigDecimal newOutstandingPrincipal, final int scale, final RoundingMode roundingMode) {
-        final int count = pending.size();
-        final List<BigDecimal> allocated = new ArrayList<>(count);
-        BigDecimal sum = BigDecimal.ZERO;
-        for (final LoanRediscountInstallment inst : pending) {
-            final BigDecimal out = inst.getPrincipalOutstanding();
-            allocated.add(out);
-            sum = sum.add(out);
+    private void applyReduceTermPmt(final List<LoanRediscountInstallment> pending, final Loan loan,
+            final LoanRediscountObligation obligation, final BigDecimal newOutstandingPrincipal, final int scale,
+            final RoundingMode roundingMode) {
+        final BigDecimal fundingRate = resolveEffectiveRate(pending, obligation);
+        final BigDecimal periodicRate = calculatePeriodicRate(loan, fundingRate);
+        final BigDecimal firstPeriodInterest = computePeriodicInterest(newOutstandingPrincipal, periodicRate, scale, roundingMode);
+        BigDecimal currentPmt = pending.get(0).getTotalDue().setScale(scale, roundingMode);
+        if (currentPmt.compareTo(firstPeriodInterest) <= 0) {
+            currentPmt = calculateLevelPayment(newOutstandingPrincipal, periodicRate, pending.size(), scale);
         }
-
-        BigDecimal toReduce = nonNull(extraPrincipalPaid).max(BigDecimal.ZERO);
-        for (int i = count - 1; i >= 0 && toReduce.compareTo(BigDecimal.ZERO) > 0; i--) {
-            final BigDecimal current = allocated.get(i);
-            final BigDecimal reduction = toReduce.min(current);
-            allocated.set(i, current.subtract(reduction));
-            sum = sum.subtract(reduction);
-            toReduce = toReduce.subtract(reduction);
-        }
-
-        adjustAllocatedSum(allocated, sum, newOutstandingPrincipal, scale, roundingMode);
-        applyAllocatedPrincipals(pending, allocated, scale, roundingMode);
+        amortizeLevelSchedule(pending, newOutstandingPrincipal, periodicRate, currentPmt, scale, roundingMode);
     }
 
-    private void applyReduceInstallment(final List<LoanRediscountInstallment> pending, final BigDecimal newOutstandingPrincipal,
-            final int scale, final RoundingMode roundingMode, final MathContext mc) {
-        final int count = pending.size();
-        final BigDecimal totalPrevOutstanding = pending.stream().map(LoanRediscountInstallment::getPrincipalOutstanding)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    private void applyReduceInstallmentPmt(final List<LoanRediscountInstallment> pending, final Loan loan,
+            final LoanRediscountObligation obligation, final BigDecimal newOutstandingPrincipal, final int scale,
+            final RoundingMode roundingMode) {
+        final BigDecimal fundingRate = resolveEffectiveRate(pending, obligation);
+        final BigDecimal periodicRate = calculatePeriodicRate(loan, fundingRate);
+        final BigDecimal newPmt = calculateLevelPayment(newOutstandingPrincipal, periodicRate, pending.size(), scale);
+        amortizeLevelSchedule(pending, newOutstandingPrincipal, periodicRate, newPmt, scale, roundingMode);
+    }
 
-        final List<BigDecimal> allocated = new ArrayList<>(count);
-        BigDecimal allocatedSum = BigDecimal.ZERO;
+    private void amortizeLevelSchedule(final List<LoanRediscountInstallment> installments, final BigDecimal startingPrincipal,
+            final BigDecimal periodicRate, final BigDecimal pmt, final int scale, final RoundingMode roundingMode) {
+        final LocalDate businessDate = DateUtils.getBusinessLocalDate();
+        BigDecimal remainingBalance = startingPrincipal.setScale(scale, roundingMode);
+        final int count = installments.size();
 
         for (int i = 0; i < count; i++) {
-            final BigDecimal newShare;
-            if (i == count - 1) {
-                newShare = newOutstandingPrincipal.subtract(allocatedSum).max(BigDecimal.ZERO).setScale(scale, roundingMode);
-            } else if (totalPrevOutstanding.compareTo(BigDecimal.ZERO) > 0) {
-                BigDecimal raw = newOutstandingPrincipal.multiply(pending.get(i).getPrincipalOutstanding(), mc)
-                        .divide(totalPrevOutstanding, mc).setScale(scale, roundingMode);
-                if (allocatedSum.add(raw).compareTo(newOutstandingPrincipal) > 0) {
-                    raw = newOutstandingPrincipal.subtract(allocatedSum).max(BigDecimal.ZERO);
-                }
-                newShare = raw;
-            } else {
-                newShare = BigDecimal.ZERO.setScale(scale, roundingMode);
-            }
-            allocated.add(newShare);
-            allocatedSum = allocatedSum.add(newShare);
-        }
+            final LoanRediscountInstallment inst = installments.get(i);
+            final BigDecimal completedP = nonNull(inst.getPrincipalCompletedDerived());
+            final BigDecimal completedI = nonNull(inst.getInterestCompletedDerived());
 
-        applyAllocatedPrincipals(pending, allocated, scale, roundingMode);
+            if (remainingBalance.compareTo(BigDecimal.ZERO) == 0) {
+                inst.setPrincipalAmount(completedP);
+                inst.setInterestCharged(completedI);
+                inst.setObligationsMet(true);
+                if (inst.getObligationsMetOnDate() == null) {
+                    inst.setObligationsMetOnDate(businessDate);
+                }
+                continue;
+            }
+
+            final BigDecimal interest = computePeriodicInterest(remainingBalance, periodicRate, scale, roundingMode).max(completedI);
+            final BigDecimal principalOut;
+            if (i == count - 1) {
+                principalOut = remainingBalance;
+            } else {
+                principalOut = pmt.subtract(interest).max(BigDecimal.ZERO).min(remainingBalance).setScale(scale, roundingMode);
+            }
+
+            inst.setPrincipalAmount(completedP.add(principalOut));
+            inst.setInterestCharged(interest);
+            inst.refreshObligationsMet(null);
+            remainingBalance = remainingBalance.subtract(principalOut).max(BigDecimal.ZERO);
+        }
+    }
+
+    private BigDecimal computePeriodicInterest(final BigDecimal balance, final BigDecimal periodicRate, final int scale,
+            final RoundingMode roundingMode) {
+        if (balance == null || balance.compareTo(BigDecimal.ZERO) <= 0 || periodicRate == null
+                || periodicRate.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO.setScale(scale, roundingMode);
+        }
+        return balance.multiply(periodicRate, MathContext.DECIMAL128).setScale(scale, roundingMode);
+    }
+
+    private BigDecimal resolveEffectiveRate(final List<LoanRediscountInstallment> pending, final LoanRediscountObligation obligation) {
+        if (!pending.isEmpty() && pending.get(0).getFundingAnnualRate() != null) {
+            return pending.get(0).getFundingAnnualRate();
+        }
+        return obligation.getCurrentFundingRate();
     }
 
     private void adjustAllocatedSum(final List<BigDecimal> allocated, final BigDecimal currentSum, final BigDecimal targetSum,

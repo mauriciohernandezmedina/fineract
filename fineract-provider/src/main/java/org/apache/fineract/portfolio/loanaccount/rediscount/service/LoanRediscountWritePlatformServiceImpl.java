@@ -131,13 +131,10 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
                 .save(LoanRediscountRateHistory.createNew(loan.getId(), effectiveDate, fundingRate, clientRate, false, userId, null));
 
         final BigDecimal mirrorPrincipal = resolveMirrorPrincipal(loan);
-        final LoanRediscountActivationMode mode = simultaneous ? LoanRediscountActivationMode.SIMULTANEOUS
-                : LoanRediscountActivationMode.POST_DISBURSEMENT;
-        final LoanRediscountObligationStatus status = simultaneous ? LoanRediscountObligationStatus.ACTIVE
-                : LoanRediscountObligationStatus.PENDING_ACTIVATION;
-        final LocalDate activatedDate = simultaneous ? effectiveDate : null;
+        final LoanRediscountActivationMode mode = LoanRediscountActivationMode.SIMULTANEOUS;
+        final LoanRediscountObligationStatus status = LoanRediscountObligationStatus.ACTIVE;
 
-        final LoanRediscountObligation obligation = LoanRediscountObligation.createNew(loan, loan.getFund(), status, mode, activatedDate,
+        final LoanRediscountObligation obligation = LoanRediscountObligation.createNew(loan, loan.getFund(), status, mode, effectiveDate,
                 mirrorPrincipal, fundingRate);
 
         final List<LoanRediscountInstallment> mirrorInstallments = scheduleCalculator.buildInitialMirrorInstallments(loan, obligation,
@@ -145,12 +142,10 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
         obligation.getInstallments().addAll(mirrorInstallments);
         obligation.recomputeDerivedTotals();
 
-        if (simultaneous) {
-            final LoanRediscountTransaction activationTx = LoanRediscountTransaction.createNew(obligation,
-                    LoanRediscountTransactionType.ACTIVATION, effectiveDate, mirrorPrincipal, BigDecimal.ZERO, BigDecimal.ZERO,
-                    mirrorPrincipal, null, null, null, "Simultaneous rediscount activation at loan disbursement");
-            obligation.getTransactions().add(activationTx);
-        }
+        final LoanRediscountTransaction activationTx = LoanRediscountTransaction.createNew(obligation,
+                LoanRediscountTransactionType.ACTIVATION, effectiveDate, mirrorPrincipal, BigDecimal.ZERO, BigDecimal.ZERO, mirrorPrincipal,
+                null, null, null, "Simultaneous rediscount activation at loan disbursement");
+        obligation.getTransactions().add(activationTx);
 
         obligationRepository.save(obligation);
     }
@@ -676,7 +671,6 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
                         "Computed client annual rate is invalid", newClientRate);
             }
             regenerateClientScheduleForRateChange(loan, targetInstallment, newClientRate);
-            syncMirrorPrincipalsFromClientSchedule(obligation, loan, targetInstallment.getInstallmentNumber());
         } else {
             if (newFundingAnnualRate.compareTo(currentClientRate) > 0) {
                 throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.funding.rate.exceeds.client.rate",
@@ -686,16 +680,7 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
             newClientRate = currentClientRate;
         }
 
-        final List<LoanRediscountInstallment> affectedInstallments = obligation.getInstallments().stream()
-                .filter(inst -> !inst.isObligationsMet() && inst.getInstallmentNumber() >= targetInstallment.getInstallmentNumber())
-                .sorted(Comparator.comparing(LoanRediscountInstallment::getInstallmentNumber)).toList();
-
-        BigDecimal startingBalance = BigDecimal.ZERO;
-        for (final LoanRediscountInstallment inst : affectedInstallments) {
-            inst.setFundingAnnualRate(newFundingAnnualRate);
-            startingBalance = startingBalance.add(inst.getPrincipalOutstanding());
-        }
-        scheduleCalculator.recalculatePendingInterests(affectedInstallments, loan, startingBalance);
+        scheduleCalculator.recalculateForRateChange(obligation, loan, targetInstallment.getInstallmentNumber(), newFundingAnnualRate);
 
         loan.setRediscountFundingRate(newFundingAnnualRate);
         obligation.setCurrentFundingRate(newFundingAnnualRate);
@@ -748,47 +733,6 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
             loanScheduleComponent.updateLoanSchedule(loan, loanScheduleDTO.getLoanScheduleModel());
         }
         reprocessLoanTransactionsService.reprocessTransactions(loan);
-    }
-
-    private void syncMirrorPrincipalsFromClientSchedule(final LoanRediscountObligation obligation, final Loan loan,
-            final Integer fromInstallmentNumber) {
-        final MonetaryCurrency currency = loan.getCurrency();
-        final Map<Integer, BigDecimal> clientPrincipalsByNumber = new HashMap<>();
-        for (final LoanRepaymentScheduleInstallment ci : loan.getRepaymentScheduleInstallments()) {
-            if (!ci.isDownPayment() && !ci.isAdditional()) {
-                clientPrincipalsByNumber.put(ci.getInstallmentNumber(), ci.getPrincipal(currency).getAmount());
-            }
-        }
-
-        final List<LoanRediscountInstallment> affected = obligation.getInstallments().stream()
-                .filter(inst -> !inst.isObligationsMet() && inst.getInstallmentNumber() >= fromInstallmentNumber)
-                .sorted(Comparator.comparing(LoanRediscountInstallment::getInstallmentNumber)).toList();
-        if (affected.isEmpty()) {
-            return;
-        }
-
-        final BigDecimal targetAffectedOutstanding = affected.stream().map(LoanRediscountInstallment::getPrincipalOutstanding)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal assignedOutstanding = BigDecimal.ZERO;
-        for (int i = 0; i < affected.size(); i++) {
-            final LoanRediscountInstallment inst = affected.get(i);
-            final BigDecimal completed = nonNull(inst.getPrincipalCompletedDerived());
-            final BigDecimal newOut;
-            if (i == affected.size() - 1) {
-                newOut = targetAffectedOutstanding.subtract(assignedOutstanding).max(BigDecimal.ZERO);
-            } else {
-                final BigDecimal clientPrincipal = clientPrincipalsByNumber.getOrDefault(inst.getInstallmentNumber(),
-                        inst.getPrincipalAmount());
-                BigDecimal candidateOut = clientPrincipal.subtract(completed).max(BigDecimal.ZERO);
-                if (assignedOutstanding.add(candidateOut).compareTo(targetAffectedOutstanding) > 0) {
-                    candidateOut = targetAffectedOutstanding.subtract(assignedOutstanding).max(BigDecimal.ZERO);
-                }
-                newOut = candidateOut;
-            }
-            assignedOutstanding = assignedOutstanding.add(newOut);
-            inst.setPrincipalAmount(completed.add(newOut));
-        }
     }
 
     private void undoInstallmentPayment(final LoanRediscountObligation obligation, final BigDecimal principalToUndo,
@@ -870,14 +814,7 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
         if (target == null) {
             return;
         }
-        final List<LoanRediscountInstallment> affected = sorted.stream()
-                .filter(inst -> !inst.isObligationsMet() && inst.getInstallmentNumber() >= target.getInstallmentNumber()).toList();
-        BigDecimal balance = BigDecimal.ZERO;
-        for (final LoanRediscountInstallment inst : affected) {
-            inst.setFundingAnnualRate(tranche.getFundingAnnualRate());
-            balance = balance.add(inst.getPrincipalOutstanding());
-        }
-        scheduleCalculator.recalculatePendingInterests(affected, loan, balance);
+        scheduleCalculator.recalculateForRateChange(obligation, loan, target.getInstallmentNumber(), tranche.getFundingAnnualRate());
     }
 
     private void syncInstallmentsInPlace(final LoanRediscountObligation obligation, final List<LoanRediscountInstallment> source) {

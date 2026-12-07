@@ -314,56 +314,67 @@ class LoanRediscountScheduleAndOperationsTest {
     }
 
     @Test
-    void shouldGenerateMirrorScheduleWithClientPrincipalAndFundingRate() {
-        Loan loan = buildRediscountedLoan(1L, new BigDecimal("1000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"),
-                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, DaysInYearType.DAYS_365, false);
-        when(loanRepositoryWrapper.findOneWithNotFoundDetection(1L, true)).thenReturn(loan);
+    void shouldGenerateFrenchLevelInstallmentMirrorScheduleAndMatchExactBenchmark() {
+        // Exact benchmark: $10,000.00, 7.0% annual funding rate, 12 monthly installments
+        Loan loan12m = buildRediscountedLoan(1L, new BigDecimal("10000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"),
+                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, 12, DaysInYearType.DAYS_365,
+                false);
+        when(loanRepositoryWrapper.findOneWithNotFoundDetection(1L, true)).thenReturn(loan12m);
 
-        service.createObligationOnDisbursement(loan, DISBURSEMENT_DATE, false);
+        // Even if false is passed, disbursement must ALWAYS create ACTIVE / SIMULTANEOUS obligation
+        service.createObligationOnDisbursement(loan12m, DISBURSEMENT_DATE, false);
 
         LoanRediscountObligation obligation = storedObligationsByLoanId.get(1L);
         assertNotNull(obligation);
-        assertEquals(LoanRediscountObligationStatus.PENDING_ACTIVATION, obligation.getStatus());
-        assertEquals(LoanRediscountActivationMode.POST_DISBURSEMENT, obligation.getActivationMode());
-        assertEquals(0, new BigDecimal("1000.00").compareTo(obligation.getPrincipalAmount()));
-        assertEquals(4, obligation.getInstallments().size());
+        assertEquals(LoanRediscountObligationStatus.ACTIVE, obligation.getStatus());
+        assertEquals(LoanRediscountActivationMode.SIMULTANEOUS, obligation.getActivationMode());
+        assertEquals(DISBURSEMENT_DATE, obligation.getActivatedOnDate());
+        assertEquals(0, new BigDecimal("10000.00").compareTo(obligation.getPrincipalAmount()));
+        assertEquals(12, obligation.getInstallments().size());
 
-        // Mirror principals match client principals (250.00 each) and interest is 7.0% on declining balance (1000, 750,
-        // 500, 250)
-        assertEquals(0, new BigDecimal("250.00").compareTo(obligation.getInstallments().get(0).getPrincipalAmount()));
-        assertEquals(0, new BigDecimal("5.83").compareTo(obligation.getInstallments().get(0).getInterestCharged()));
-        assertEquals(0, new BigDecimal("4.38").compareTo(obligation.getInstallments().get(1).getInterestCharged()));
-        assertEquals(0, new BigDecimal("2.92").compareTo(obligation.getInstallments().get(2).getInterestCharged()));
-        assertEquals(0, new BigDecimal("1.46").compareTo(obligation.getInstallments().get(3).getInterestCharged()));
+        // Benchmark: PMT = 865.27, Inst 1 = 806.94 principal + 58.33 interest = 865.27
+        LoanRediscountInstallment inst1 = obligation.getInstallments().get(0);
+        assertEquals(0, new BigDecimal("806.94").compareTo(inst1.getPrincipalAmount()));
+        assertEquals(0, new BigDecimal("58.33").compareTo(inst1.getInterestCharged()));
+        assertEquals(0, new BigDecimal("865.27").compareTo(inst1.getTotalDue()));
 
-        // Also verify DAILY / 360 and leap-year ACTUAL day-count formula
+        // Installments 1..11 all have exact level PMT = 865.27
+        for (int i = 0; i < 11; i++) {
+            assertEquals(0, new BigDecimal("865.27").compareTo(obligation.getInstallments().get(i).getTotalDue()),
+                    "Installment " + (i + 1) + " should equal PMT 865.27");
+        }
+
+        // Exact cent conservation: sum(principal) == 10000.00
+        BigDecimal totalPrincipal = obligation.getInstallments().stream().map(LoanRediscountInstallment::getPrincipalAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertEquals(0, new BigDecimal("10000.00").compareTo(totalPrincipal));
+
+        // Zero-rate boundary handled gracefully (P / N)
+        assertEquals(0, new BigDecimal("250.00")
+                .compareTo(scheduleCalculator.calculateLevelPayment(new BigDecimal("1000.00"), BigDecimal.ZERO, 4, 2)));
+
+        // Also verify DAILY / 360 day-count helper
         BigDecimal daily360Interest = scheduleCalculator.calculateInstallmentInterest(
                 buildRediscountedLoan(99L, new BigDecimal("1000.00"), new BigDecimal("9.5"), new BigDecimal("7.0"),
-                        InterestCalculationPeriodMethod.DAILY, PeriodFrequencyType.DAYS, 30, DaysInYearType.DAYS_360, false),
+                        InterestCalculationPeriodMethod.DAILY, PeriodFrequencyType.DAYS, 30, 4, DaysInYearType.DAYS_360, false),
                 new BigDecimal("1000.00"), new BigDecimal("7.000000"), LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 31));
         assertEquals(0, new BigDecimal("5.83").compareTo(daily360Interest));
 
-        // Activate post-disbursement and pay installment 1
-        CommandProcessingResult actResult = service.activateObligation(1L,
-                jsonCmd("{\"activatedOnDate\":\"2026-01-05\",\"paymentTypeId\":5}"));
-        assertNotNull(actResult.getSubResourceId());
-        assertEquals(LoanRediscountObligationStatus.ACTIVE, obligation.getStatus());
-        assertEquals("RD" + actResult.getSubResourceId(), obligation.getActivationJournalTxId());
-        assertDoubleEntryBalancedForTx("RD" + actResult.getSubResourceId());
-
-        Long inst1Id = obligation.getInstallments().get(0).getId();
+        // Pay installment 1 immediately (no manual activate step required)
+        Long inst1Id = inst1.getId();
         CommandProcessingResult payResult = service.payInstallments(1L,
                 jsonCmd("{\"transactionDate\":\"2026-02-01\",\"installmentIds\":[" + inst1Id + "],\"paymentTypeId\":5}"));
         assertDoubleEntryBalancedForTx("RD" + payResult.getSubResourceId());
-        assertEquals(0, new BigDecimal("750.00").compareTo(obligation.getPrincipalOutstanding()));
-        assertTrue(obligation.getInstallments().get(0).isObligationsMet());
+        assertEquals(0, new BigDecimal("9193.06").compareTo(obligation.getPrincipalOutstanding()));
+        assertTrue(inst1.isObligationsMet());
     }
 
     @Test
     void shouldRecalculateMirrorScheduleOnPrepaymentStrategies() {
-        // 1. REDUCE_TERM + undo idempotency
-        Loan loanTerm = buildRediscountedLoan(10L, new BigDecimal("1000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"),
-                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, DaysInYearType.DAYS_365, false);
+        // 1. REDUCE_TERM on 12m $10,000 @ 7.0% (PMT = 865.27) + undo idempotency
+        Loan loanTerm = buildRediscountedLoan(10L, new BigDecimal("10000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"),
+                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, 12, DaysInYearType.DAYS_365,
+                false);
         when(loanRepositoryWrapper.findOneWithNotFoundDetection(10L, true)).thenReturn(loanTerm);
         service.createObligationOnDisbursement(loanTerm, DISBURSEMENT_DATE, true);
 
@@ -371,55 +382,72 @@ class LoanRediscountScheduleAndOperationsTest {
         Long inst1Id = obTerm.getInstallments().get(0).getId();
         CommandProcessingResult pay1 = service.payInstallments(10L,
                 jsonCmd("{\"transactionDate\":\"2026-02-01\",\"installmentIds\":[" + inst1Id + "],\"paymentTypeId\":5}"));
+        assertEquals(0, new BigDecimal("9193.06").compareTo(obTerm.getPrincipalOutstanding()));
 
-        // Prepay 300.00 with REDUCE_TERM -> inst4 (250) becomes 0 & met, inst3 becomes 200, inst2 stays 250
+        // Prepay 3000.00 with REDUCE_TERM -> keeps PMT = 865.27, amortizes faster, closes trailing installments
         CommandProcessingResult prepayTerm = service.prepayObligation(10L, jsonCmd(
-                "{\"transactionDate\":\"2026-02-05\",\"principalAmount\":300.00,\"recalculationStrategy\":\"REDUCE_TERM\",\"paymentTypeId\":5}"));
+                "{\"transactionDate\":\"2026-02-05\",\"principalAmount\":3000.00,\"recalculationStrategy\":\"REDUCE_TERM\",\"paymentTypeId\":5}"));
 
-        assertEquals(0, new BigDecimal("450.00").compareTo(obTerm.getPrincipalOutstanding()));
-        assertEquals(0, new BigDecimal("250.00").compareTo(obTerm.getInstallments().get(1).getPrincipalOutstanding()));
-        assertEquals(0, new BigDecimal("200.00").compareTo(obTerm.getInstallments().get(2).getPrincipalOutstanding()));
-        assertEquals(0, new BigDecimal("0.00").compareTo(obTerm.getInstallments().get(3).getPrincipalOutstanding()));
-        assertTrue(obTerm.getInstallments().get(3).isObligationsMet());
-        assertEquals(0, new BigDecimal("2.62").compareTo(obTerm.getInstallments().get(1).getInterestCharged()));
-        assertEquals(0, new BigDecimal("1.17").compareTo(obTerm.getInstallments().get(2).getInterestCharged()));
+        assertEquals(0, new BigDecimal("6193.06").compareTo(obTerm.getPrincipalOutstanding()));
+        BigDecimal sumTermOut = obTerm.getInstallments().stream().map(LoanRediscountInstallment::getPrincipalOutstanding)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertEquals(0, new BigDecimal("6193.06").compareTo(sumTermOut));
+
+        // Active installments 2..8 keep exact PMT = 865.27; trailing installments 10..12 are closed
+        for (int i = 1; i <= 7; i++) {
+            assertFalse(obTerm.getInstallments().get(i).isObligationsMet());
+            assertEquals(0, new BigDecimal("865.27").compareTo(obTerm.getInstallments().get(i).getTotalDue()),
+                    "Installment " + (i + 1) + " should preserve PMT 865.27 under REDUCE_TERM");
+        }
+        assertFalse(obTerm.getInstallments().get(8).isObligationsMet());
+        assertTrue(obTerm.getInstallments().get(9).isObligationsMet());
+        assertTrue(obTerm.getInstallments().get(10).isObligationsMet());
+        assertTrue(obTerm.getInstallments().get(11).isObligationsMet());
+        assertEquals(0, BigDecimal.ZERO.compareTo(obTerm.getInstallments().get(11).getPrincipalOutstanding()));
         assertDoubleEntryBalancedForTx("RD" + prepayTerm.getSubResourceId());
 
         // LIFO enforcement: cannot undo pay1 while prepayTerm is active
         assertThrows(GeneralPlatformDomainRuleException.class, () -> service.undoTransaction(10L, pay1.getSubResourceId()));
 
-        // Undo prepayTerm -> restores exact pre-prepayment schedule & reverses RD<id> entries
+        // Undo prepayTerm -> restores exact pre-prepayment PMT schedule & reverses RD<id> entries
         service.undoTransaction(10L, prepayTerm.getSubResourceId());
         assertDoubleEntryBalancedForTx("RDR" + prepayTerm.getSubResourceId());
-        assertEquals(0, new BigDecimal("750.00").compareTo(obTerm.getPrincipalOutstanding()));
-        assertEquals(0, new BigDecimal("250.00").compareTo(obTerm.getInstallments().get(2).getPrincipalAmount()));
-        assertEquals(0, new BigDecimal("250.00").compareTo(obTerm.getInstallments().get(3).getPrincipalAmount()));
-        assertFalse(obTerm.getInstallments().get(3).isObligationsMet());
-        assertEquals(0, new BigDecimal("4.38").compareTo(obTerm.getInstallments().get(1).getInterestCharged()));
+        assertEquals(0, new BigDecimal("9193.06").compareTo(obTerm.getPrincipalOutstanding()));
+        assertFalse(obTerm.getInstallments().get(11).isObligationsMet());
+        assertEquals(0, new BigDecimal("865.27").compareTo(obTerm.getInstallments().get(1).getTotalDue()));
 
-        // Undo pay1 -> restores initial 1000.00 outstanding
+        // Undo pay1 -> restores initial 10000.00 outstanding
         service.undoTransaction(10L, pay1.getSubResourceId());
         assertDoubleEntryBalancedForTx("RDR" + pay1.getSubResourceId());
-        assertEquals(0, new BigDecimal("1000.00").compareTo(obTerm.getPrincipalOutstanding()));
+        assertEquals(0, new BigDecimal("10000.00").compareTo(obTerm.getPrincipalOutstanding()));
         assertFalse(obTerm.getInstallments().get(0).isObligationsMet());
 
-        // 2. REDUCE_INSTALLMENT with odd/periodic amount (333.33) -> exact cent conservation
-        Loan loanInst = buildRediscountedLoan(11L, new BigDecimal("1000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"),
-                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, DaysInYearType.DAYS_365, false);
+        // 2. REDUCE_INSTALLMENT with odd/periodic amount (333.33) -> new lower fixed PMT & exact cent conservation
+        Loan loanInst = buildRediscountedLoan(11L, new BigDecimal("10000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"),
+                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, 12, DaysInYearType.DAYS_365,
+                false);
         when(loanRepositoryWrapper.findOneWithNotFoundDetection(11L, true)).thenReturn(loanInst);
         service.createObligationOnDisbursement(loanInst, DISBURSEMENT_DATE, true);
         LoanRediscountObligation obInst = storedObligationsByLoanId.get(11L);
 
         service.prepayObligation(11L, jsonCmd(
                 "{\"transactionDate\":\"2026-01-15\",\"principalAmount\":333.33,\"recalculationStrategy\":\"REDUCE_INSTALLMENT\",\"paymentTypeId\":5}"));
-        assertEquals(0, new BigDecimal("666.67").compareTo(obInst.getPrincipalOutstanding()));
+        assertEquals(0, new BigDecimal("9666.67").compareTo(obInst.getPrincipalOutstanding()));
         BigDecimal sumOut = obInst.getInstallments().stream().map(LoanRediscountInstallment::getPrincipalOutstanding)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        assertEquals(0, new BigDecimal("666.67").compareTo(sumOut));
+        assertEquals(0, new BigDecimal("9666.67").compareTo(sumOut));
+
+        BigDecimal expectedLowerPmt = scheduleCalculator.calculateLevelPayment(new BigDecimal("9666.67"),
+                scheduleCalculator.calculatePeriodicRate(loanInst, new BigDecimal("7.000000")), 12, 2);
+        assertTrue(expectedLowerPmt.compareTo(new BigDecimal("865.27")) < 0);
+        for (int i = 0; i < 11; i++) {
+            assertEquals(0, expectedLowerPmt.compareTo(obInst.getInstallments().get(i).getTotalDue()),
+                    "Installment " + (i + 1) + " should equal new reduced PMT " + expectedLowerPmt);
+        }
 
         // 3. SYNC_CLIENT_SCHEDULE
         Loan loanSync = buildRediscountedLoan(12L, new BigDecimal("1000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"),
-                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, DaysInYearType.DAYS_365, false);
+                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, 4, DaysInYearType.DAYS_365, false);
         when(loanRepositoryWrapper.findOneWithNotFoundDetection(12L, true)).thenReturn(loanSync);
         service.createObligationOnDisbursement(loanSync, DISBURSEMENT_DATE, true);
         // Simulate client loan prepayment of 300.00: inst1 (300) paid, remaining unpaid client installments = 250, 250,
@@ -487,13 +515,20 @@ class LoanRediscountScheduleAndOperationsTest {
 
         // passToClient = false -> 7.0% -> 8.0% from installment 3 (2026-03-01); client loan untouched
         BigDecimal inst3ClientInterestBefore = loan.getRepaymentScheduleInstallments().get(2).getInterestCharged(USD).getAmount();
+        BigDecimal remainingPrincipalFromInst3 = ob.getInstallments().get(2).getPrincipalOutstanding()
+                .add(ob.getInstallments().get(3).getPrincipalOutstanding());
         service.changeRate(20L, jsonCmd("{\"effectiveFromDate\":\"2026-03-01\",\"newFundingAnnualRate\":8.000000,\"passToClient\":false}"));
         assertEquals(0,
                 inst3ClientInterestBefore.compareTo(loan.getRepaymentScheduleInstallments().get(2).getInterestCharged(USD).getAmount()));
         assertEquals(0, new BigDecimal("7.000000").compareTo(ob.getInstallments().get(1).getFundingAnnualRate()));
         assertEquals(0, new BigDecimal("8.000000").compareTo(ob.getInstallments().get(2).getFundingAnnualRate()));
-        // Inst 3 (balance 500 @ 8.0% / 12 = 3.33)
-        assertEquals(0, new BigDecimal("3.33").compareTo(ob.getInstallments().get(2).getInterestCharged()));
+        BigDecimal expectedPmtAt8 = scheduleCalculator.calculateLevelPayment(remainingPrincipalFromInst3,
+                scheduleCalculator.calculatePeriodicRate(loan, new BigDecimal("8.000000")), 2, 2);
+        assertEquals(0, expectedPmtAt8.compareTo(ob.getInstallments().get(2).getTotalDue()));
+        // Exact cent conservation across all 4 installments
+        BigDecimal totalPrincipalAfter8 = ob.getInstallments().stream().map(LoanRediscountInstallment::getPrincipalAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertEquals(0, new BigDecimal("1000.00").compareTo(totalPrincipalAfter8));
 
         // passToClient = true -> 8.0% -> 8.5% from installment 3; margin (9.5 - 8.0 = 1.5) preserved -> newClientRate =
         // 10.0%
@@ -502,6 +537,12 @@ class LoanRediscountScheduleAndOperationsTest {
         assertEquals(0, new BigDecimal("8.500000").compareTo(loan.getRediscountFundingRate()));
         assertEquals(3, storedRateHistory.size());
         assertEquals(0, new BigDecimal("10.000000").compareTo(storedRateHistory.get(2).getClientAnnualRate()));
+        BigDecimal expectedPmtAt85 = scheduleCalculator.calculateLevelPayment(remainingPrincipalFromInst3,
+                scheduleCalculator.calculatePeriodicRate(loan, new BigDecimal("8.500000")), 2, 2);
+        assertEquals(0, expectedPmtAt85.compareTo(ob.getInstallments().get(2).getTotalDue()));
+        BigDecimal totalPrincipalAfter85 = ob.getInstallments().stream().map(LoanRediscountInstallment::getPrincipalAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertEquals(0, new BigDecimal("1000.00").compareTo(totalPrincipalAfter85));
         // Installments 1-2 retained at old client rate; installments 3-4 regenerated at 10.0%
         assertNotEquals(0,
                 inst3ClientInterestBefore.compareTo(loan.getRepaymentScheduleInstallments().get(2).getInterestCharged(USD).getAmount()));
@@ -515,18 +556,13 @@ class LoanRediscountScheduleAndOperationsTest {
         assertThrows(GeneralPlatformDomainRuleException.class, () -> service.validateCanUndoLoanDisbursal(loan));
         assertThrows(GeneralPlatformDomainRuleException.class, () -> service.handleUndoLoanDisbursal(loan));
 
-        // Verify undoLoanDisbursal succeeds when no active payment/prepayment exists (post-disbursement activation
-        // reversed)
+        // Verify undoLoanDisbursal succeeds when no active payment/prepayment exists
         Loan loan21 = buildRediscountedLoan(21L, new BigDecimal("1000.00"), new BigDecimal("9.5"), new BigDecimal("7.0"),
-                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, DaysInYearType.DAYS_365, false);
-        when(loanRepositoryWrapper.findOneWithNotFoundDetection(21L, true)).thenReturn(loan21);
-        service.createObligationOnDisbursement(loan21, DISBURSEMENT_DATE, false);
-        CommandProcessingResult act21 = service.activateObligation(21L,
-                jsonCmd("{\"activatedOnDate\":\"2026-01-03\",\"paymentTypeId\":5}"));
+                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, 4, DaysInYearType.DAYS_365, false);
+        service.createObligationOnDisbursement(loan21, DISBURSEMENT_DATE, true);
         LoanRediscountObligation ob21 = storedObligationsByLoanId.get(21L);
         service.handleUndoLoanDisbursal(loan21);
         verify(obligationRepository).delete(ob21);
-        assertDoubleEntryBalancedForTx("RDR" + act21.getSubResourceId());
     }
 
     @Test
@@ -550,9 +586,10 @@ class LoanRediscountScheduleAndOperationsTest {
                 .batchPayInstallments(jsonCmd("{\"transactionDate\":\"2026-02-01\",\"installmentIds\":[" + inst30_1.getId() + ","
                         + inst31_1.getId() + "],\"paymentTypeId\":5,\"referenceNumber\":\"LOT-01\"}"));
 
+        BigDecimal expectedBatchPrincipal = inst30_1.getPrincipalAmount().add(inst31_1.getPrincipalAmount());
         assertEquals(2, batchPayResult.getObligationsCount());
         assertEquals(2, batchPayResult.getInstallmentsCount());
-        assertEquals(0, new BigDecimal("750.00").compareTo(batchPayResult.getTotalPrincipalPaid()));
+        assertEquals(0, expectedBatchPrincipal.compareTo(batchPayResult.getTotalPrincipalPaid()));
         // 1000 * 7% / 12 = 5.83; 2000 * 7% / 12 = 11.67 -> 17.50
         assertEquals(0, new BigDecimal("17.50").compareTo(batchPayResult.getTotalInterestPaid()));
         for (String jtxId : batchPayResult.getJournalTransactionIds()) {
@@ -570,6 +607,29 @@ class LoanRediscountScheduleAndOperationsTest {
         assertEquals(0, rateResult.getSkippedCount());
         assertEquals(0, new BigDecimal("6.500000").compareTo(ob30.getCurrentFundingRate()));
         assertEquals(0, new BigDecimal("6.500000").compareTo(ob31.getCurrentFundingRate()));
+    }
+
+    @Test
+    void shouldDispatchFindFilteredWithoutNullableJpqlParams() {
+        LoanRediscountObligationRepository repo = mock(LoanRediscountObligationRepository.class);
+        List<Integer> statuses = List.of(LoanRediscountObligationStatus.ACTIVE.getValue());
+        when(repo.findFiltered(any(), any(), eq(statuses))).thenCallRealMethod();
+        when(repo.findByStatuses(statuses)).thenReturn(List.of());
+        when(repo.findByStatusesAndFundId(statuses, 2L)).thenReturn(List.of());
+        when(repo.findByStatusesAndProductId(statuses, 5L)).thenReturn(List.of());
+        when(repo.findByStatusesAndFundIdAndProductId(statuses, 2L, 5L)).thenReturn(List.of());
+
+        repo.findFiltered(null, null, statuses);
+        verify(repo).findByStatuses(statuses);
+
+        repo.findFiltered(2L, null, statuses);
+        verify(repo).findByStatusesAndFundId(statuses, 2L);
+
+        repo.findFiltered(null, 5L, statuses);
+        verify(repo).findByStatusesAndProductId(statuses, 5L);
+
+        repo.findFiltered(2L, 5L, statuses);
+        verify(repo).findByStatusesAndFundIdAndProductId(statuses, 2L, 5L);
     }
 
     private void assignIds(final LoanRediscountObligation ob) {
@@ -607,8 +667,15 @@ class LoanRediscountScheduleAndOperationsTest {
     private Loan buildRediscountedLoan(final Long loanId, final BigDecimal principal, final BigDecimal clientRate,
             final BigDecimal fundingRate, final InterestCalculationPeriodMethod calcMethod, final PeriodFrequencyType frequency,
             final int repayEvery, final DaysInYearType daysInYear, final boolean interestRecalc) {
+        return buildRediscountedLoan(loanId, principal, clientRate, fundingRate, calcMethod, frequency, repayEvery, 4, daysInYear,
+                interestRecalc);
+    }
+
+    private Loan buildRediscountedLoan(final Long loanId, final BigDecimal principal, final BigDecimal clientRate,
+            final BigDecimal fundingRate, final InterestCalculationPeriodMethod calcMethod, final PeriodFrequencyType frequency,
+            final int repayEvery, final int numberOfRepayments, final DaysInYearType daysInYear, final boolean interestRecalc) {
         LoanProductRelatedDetail detail = new LoanProductRelatedDetail(USD, principal, clientRate, PeriodFrequencyType.YEARS, clientRate,
-                InterestMethod.DECLINING_BALANCE, calcMethod, false, repayEvery, frequency, 4, 0, 0, 0, 0,
+                InterestMethod.DECLINING_BALANCE, calcMethod, false, repayEvery, frequency, numberOfRepayments, 0, 0, 0, 0,
                 AmortizationMethod.EQUAL_PRINCIPAL, BigDecimal.ZERO, 0, DaysInMonthType.DAYS_30.getValue(), daysInYear.getValue(),
                 interestRecalc, false, false, null, false, LoanScheduleType.CUMULATIVE, LoanScheduleProcessingType.HORIZONTAL, 0, false,
                 List.of(), LoanChargeOffBehaviour.REGULAR, false, DaysInYearCustomStrategyType.FULL_LEAP_YEAR, false, null, null, null,
@@ -641,7 +708,7 @@ class LoanRediscountScheduleAndOperationsTest {
                 mock(LoanApplicationTerms.class), false, DISBURSEMENT_DATE, false);
         ReflectionTestUtils.setField(loan, "id", loanId);
         ReflectionTestUtils.setField(loan, "loanStatus", LoanStatus.ACTIVE);
-        ReflectionTestUtils.setField(loan, "termFrequency", 4);
+        ReflectionTestUtils.setField(loan, "termFrequency", numberOfRepayments);
         ReflectionTestUtils.setField(loan, "termPeriodFrequencyType", frequency);
         ReflectionTestUtils.setField(loan, "repaymentStartDateType", RepaymentStartDateType.DISBURSEMENT_DATE);
         ReflectionTestUtils.setField(loan, "expectedDisbursementDate", DISBURSEMENT_DATE);
@@ -654,14 +721,15 @@ class LoanRediscountScheduleAndOperationsTest {
         loan.setRediscounted(true);
         loan.setRediscountFundingRate(fundingRate);
 
-        // Build 4 equal-principal installments
-        BigDecimal perInst = principal.divide(BigDecimal.valueOf(4), MathContext.DECIMAL64).setScale(2, MoneyHelper.getRoundingMode());
+        // Build equal-principal client installments
+        BigDecimal perInst = principal.divide(BigDecimal.valueOf(numberOfRepayments), MathContext.DECIMAL64).setScale(2,
+                MoneyHelper.getRoundingMode());
         BigDecimal running = principal;
         List<LoanRepaymentScheduleInstallment> installments = new ArrayList<>();
-        for (int i = 1; i <= 4; i++) {
+        for (int i = 1; i <= numberOfRepayments; i++) {
             LocalDate from = DISBURSEMENT_DATE.plusMonths(i - 1L);
             LocalDate due = DISBURSEMENT_DATE.plusMonths(i);
-            BigDecimal instP = (i == 4) ? running : perInst;
+            BigDecimal instP = (i == numberOfRepayments) ? running : perInst;
             BigDecimal instI = scheduleCalculator.calculateInstallmentInterest(loan, running, clientRate, from, due);
             LoanRepaymentScheduleInstallment inst = new LoanRepaymentScheduleInstallment(loan, i, from, due, instP, instI, BigDecimal.ZERO,
                     BigDecimal.ZERO, false, Set.of());

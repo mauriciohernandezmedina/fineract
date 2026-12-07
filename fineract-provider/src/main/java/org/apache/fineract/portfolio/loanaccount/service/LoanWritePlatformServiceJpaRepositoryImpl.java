@@ -374,7 +374,6 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
         final DateTimeFormatter fmt = DateTimeFormatter.ofPattern(command.dateFormat()).withLocale(locale);
 
         final long termsBefore = loan.getTermsCount();
-        boolean rediscountSimultaneous = false;
 
         if (canDisburse(loan)) {
             // Get netDisbursalAmount from disbursal screen field.
@@ -400,11 +399,7 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
                 disburseLoanToSavings(loan, command, amountToDisburse, paymentDetail);
             } else {
                 if (loan.isRediscounted()) {
-                    final Boolean requestedSimultaneous = command
-                            .booleanObjectValueOfParameterNamed(LoanApiConstants.rediscountSimultaneousDisbursementParameterName);
-                    rediscountSimultaneous = requestedSimultaneous != null ? requestedSimultaneous
-                            : loan.loanProduct().isRediscountSimultaneousByDefault();
-                    loan.setRediscountSimultaneousDisbursement(rediscountSimultaneous);
+                    loan.setRediscountSimultaneousDisbursement(true);
                 }
                 disbursementTransaction = LoanTransaction.disbursement(loan, amountToDisburse, paymentDetail, actualDisbursementDate,
                         txnExternalId, loan.getTotalOverpaidAsMoney());
@@ -482,7 +477,7 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
             loan = saveAndFlushLoanWithDataIntegrityViolationChecks(loan);
 
             if (loan.isRediscounted() && !isAccountTransfer && loanRediscountWritePlatformService != null) {
-                loanRediscountWritePlatformService.createObligationOnDisbursement(loan, actualDisbursementDate, rediscountSimultaneous);
+                loanRediscountWritePlatformService.createObligationOnDisbursement(loan, actualDisbursementDate, true);
             }
 
             createNote(loan, command, changes);
