@@ -526,6 +526,35 @@ public class LoanProductUpdateUtil {
             loanProduct.getLoanProductRelatedDetail().setFixedLength(newValue);
         }
 
+        if (command.isChangeInBooleanParameterNamed(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME, loanProduct.isRediscounted())) {
+            final boolean newValue = Boolean.TRUE
+                    .equals(command.booleanObjectValueOfParameterNamed(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME));
+            actualChanges.put(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME, newValue);
+            loanProduct.setRediscounted(newValue);
+        }
+
+        if (!loanProduct.isRediscounted()) {
+            if (loanProduct.getRediscountFundingRate() != null) {
+                actualChanges.put(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME, null);
+                loanProduct.setRediscountFundingRate(null);
+            }
+        } else if (command.isChangeInBigDecimalParameterNamed(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME,
+                loanProduct.getRediscountFundingRate())) {
+            final BigDecimal newValue = command.bigDecimalValueOfParameterNamed(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME);
+            actualChanges.put(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME, newValue);
+            actualChanges.put("locale", localeAsInput);
+            loanProduct.setRediscountFundingRate(newValue);
+        }
+
+        if (command.isChangeInBooleanParameterNamed(LoanProductConstants.REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME,
+                loanProduct.isRediscountSimultaneousByDefault())) {
+            final Boolean newValueObj = command
+                    .booleanObjectValueOfParameterNamed(LoanProductConstants.REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME);
+            final boolean newValue = newValueObj == null || newValueObj;
+            actualChanges.put(LoanProductConstants.REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME, newValue);
+            loanProduct.setRediscountSimultaneousByDefault(newValue);
+        }
+
         return actualChanges;
     }
 

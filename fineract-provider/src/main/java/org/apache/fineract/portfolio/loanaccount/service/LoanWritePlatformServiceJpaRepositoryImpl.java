@@ -202,6 +202,7 @@ import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanSchedul
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleModelPeriod;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.service.LoanScheduleHistoryWritePlatformService;
 import org.apache.fineract.portfolio.loanaccount.mapper.LoanMapper;
+import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountWritePlatformService;
 import org.apache.fineract.portfolio.loanaccount.rescheduleloan.domain.LoanRescheduleRequest;
 import org.apache.fineract.portfolio.loanaccount.serialization.LoanApplicationValidator;
 import org.apache.fineract.portfolio.loanaccount.serialization.LoanChargeValidator;
@@ -290,6 +291,7 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
     private final LoanTransactionProcessingService loanTransactionProcessingService;
     private final LoanBalanceService loanBalanceService;
     private final LoanTransactionService loanTransactionService;
+    private final LoanRediscountWritePlatformService loanRediscountWritePlatformService;
 
     @Transactional
     @Override
@@ -372,6 +374,7 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
         final DateTimeFormatter fmt = DateTimeFormatter.ofPattern(command.dateFormat()).withLocale(locale);
 
         final long termsBefore = loan.getTermsCount();
+        boolean rediscountSimultaneous = false;
 
         if (canDisburse(loan)) {
             // Get netDisbursalAmount from disbursal screen field.
@@ -396,6 +399,13 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
             if (isAccountTransfer) {
                 disburseLoanToSavings(loan, command, amountToDisburse, paymentDetail);
             } else {
+                if (loan.isRediscounted()) {
+                    final Boolean requestedSimultaneous = command
+                            .booleanObjectValueOfParameterNamed(LoanApiConstants.rediscountSimultaneousDisbursementParameterName);
+                    rediscountSimultaneous = requestedSimultaneous != null ? requestedSimultaneous
+                            : loan.loanProduct().isRediscountSimultaneousByDefault();
+                    loan.setRediscountSimultaneousDisbursement(rediscountSimultaneous);
+                }
                 disbursementTransaction = LoanTransaction.disbursement(loan, amountToDisburse, paymentDetail, actualDisbursementDate,
                         txnExternalId, loan.getTotalOverpaidAsMoney());
                 disbursementTransaction.updateLoan(loan);
@@ -470,6 +480,10 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
         if (!changes.isEmpty()) {
             loan.updateLoanScheduleDependentDerivedFields();
             loan = saveAndFlushLoanWithDataIntegrityViolationChecks(loan);
+
+            if (loan.isRediscounted() && !isAccountTransfer && loanRediscountWritePlatformService != null) {
+                loanRediscountWritePlatformService.createObligationOnDisbursement(loan, actualDisbursementDate, rediscountSimultaneous);
+            }
 
             createNote(loan, command, changes);
             // auto create standing instruction
@@ -909,6 +923,9 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
         loanDownPaymentTransactionValidator.validateAccountStatus(loan, LoanEvent.LOAN_DISBURSAL_UNDO);
         loanTransactionValidator.validateActivityNotBeforeClientOrGroupTransferDate(loan, LoanEvent.LOAN_DISBURSAL_UNDO,
                 loan.getDisbursementDate());
+        if (loan.isRediscounted() && loanRediscountWritePlatformService != null) {
+            loanRediscountWritePlatformService.validateCanUndoLoanDisbursal(loan);
+        }
         final Map<String, Object> changes = undoDisbursal(loan, scheduleGeneratorDTO);
 
         loanAccrualsProcessingService.reprocessExistingAccruals(loan, true);
@@ -924,6 +941,9 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
                 loan.adjustNetDisbursalAmount(netDisbursalAmount);
             }
             loan = saveAndFlushLoanWithDataIntegrityViolationChecks(loan);
+            if (loan.isRediscounted() && loanRediscountWritePlatformService != null) {
+                loanRediscountWritePlatformService.handleUndoLoanDisbursal(loan);
+            }
             this.accountTransfersWritePlatformService.reverseAllTransactions(loanId, PortfolioAccountType.LOAN);
             createNote(loan, command, changes);
             businessEventNotifierService.notifyPostBusinessEvent(new LoanUndoDisbursalBusinessEvent(loan));

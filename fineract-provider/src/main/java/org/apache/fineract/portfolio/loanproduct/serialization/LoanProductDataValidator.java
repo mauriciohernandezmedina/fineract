@@ -48,6 +48,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.MathUtil;
 import org.apache.fineract.portfolio.calendar.service.CalendarUtils;
+import org.apache.fineract.portfolio.common.domain.DaysInYearType;
 import org.apache.fineract.portfolio.common.domain.PeriodFrequencyType;
 import org.apache.fineract.portfolio.loanaccount.api.LoanApiConstants;
 import org.apache.fineract.portfolio.loanaccount.api.LoanTransactionApiConstants;
@@ -60,6 +61,8 @@ import org.apache.fineract.portfolio.loanaccount.domain.LoanCapitalizedIncomeTyp
 import org.apache.fineract.portfolio.loanaccount.domain.LoanChargeOffBehaviour;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepaymentScheduleTransactionProcessorFactory;
 import org.apache.fineract.portfolio.loanaccount.domain.transactionprocessor.impl.AdvancedPaymentScheduleTransactionProcessor;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.AprCalculator;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.DefaultPaymentPeriodsInOneYearCalculator;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleProcessingType;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleType;
 import org.apache.fineract.portfolio.loanproduct.LoanProductConstants;
@@ -209,7 +212,13 @@ public final class LoanProductDataValidator {
             LoanProductConstants.MERCHANT_BUY_DOWN_FEE_PARAM_NAME,
             LoanProductAccountingParams.CAPITALIZED_INCOME_CLASSIFICATION_TO_INCOME_ACCOUNT_MAPPINGS.getValue(), //
             LoanProductAccountingParams.BUYDOWN_FEE_CLASSIFICATION_TO_INCOME_ACCOUNT_MAPPINGS.getValue(), //
-            LoanProductConstants.ALLOW_FULL_TERM_FOR_TRANCHE_PARAM_NAME //
+            LoanProductConstants.ALLOW_FULL_TERM_FOR_TRANCHE_PARAM_NAME, //
+            LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME, //
+            LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME, //
+            LoanProductConstants.REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME, //
+            LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), //
+            LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue(), //
+            LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue() //
     ));
 
     private static final String[] SUPPORTED_LOAN_CONFIGURABLE_ATTRIBUTES = { LoanProductConstants.amortizationTypeParamName,
@@ -222,6 +231,8 @@ public final class LoanProductDataValidator {
     public static final String OPENING_SQUARE_BRACKET = "[";
     public static final String CLOSING_SQUARE_BRACKET = "]";
     public static final String DOT = ".";
+
+    private static final AprCalculator APR_CALCULATOR = new AprCalculator(new DefaultPaymentPeriodsInOneYearCalculator());
 
     private final FromJsonHelper fromApiJsonHelper;
     private final LoanRepaymentScheduleTransactionProcessorFactory loanRepaymentScheduleTransactionProcessorFactory;
@@ -908,6 +919,8 @@ public final class LoanProductDataValidator {
         validateIncomeCapitalization(transactionProcessingStrategyCode, element, baseDataValidator, accountingRuleType);
 
         validateBuyDownFee(transactionProcessingStrategyCode, element, baseDataValidator, accountingRuleType);
+
+        validateRediscountConfiguration(element, baseDataValidator, null);
 
         throwExceptionIfValidationWarningsExist(dataValidationErrors);
     }
@@ -2032,6 +2045,8 @@ public final class LoanProductDataValidator {
 
         validateBuyDownFee(transactionProcessingStrategyCode, element, baseDataValidator, accountingRuleType);
 
+        validateRediscountConfiguration(element, baseDataValidator, loanProduct);
+
         throwExceptionIfValidationWarningsExist(dataValidationErrors);
     }
 
@@ -3010,6 +3025,132 @@ public final class LoanProductDataValidator {
                         "supported.only.for.progressive.loan.buyDownFee", "Buy down fee is only supported for Progressive loans");
             }
         }
+    }
+
+    private void validateRediscountConfiguration(final JsonElement element, final DataValidatorBuilder baseDataValidator,
+            final LoanProduct loanProduct) {
+        boolean isRediscounted = loanProduct != null && loanProduct.isRediscounted();
+        if (this.fromApiJsonHelper.parameterExists(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME, element)) {
+            final Boolean isRediscountedParam = this.fromApiJsonHelper.extractBooleanNamed(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME,
+                    element);
+            if (loanProduct == null) {
+                baseDataValidator.reset().parameter(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME).value(isRediscountedParam)
+                        .ignoreIfNull().validateForBooleanValue();
+            } else {
+                baseDataValidator.reset().parameter(LoanProductConstants.IS_REDISCOUNTED_PARAM_NAME).value(isRediscountedParam).notNull()
+                        .validateForBooleanValue();
+            }
+            if (isRediscountedParam != null) {
+                isRediscounted = isRediscountedParam;
+            }
+        }
+
+        if (this.fromApiJsonHelper.parameterExists(LoanProductConstants.REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME, element)) {
+            final Boolean simultaneousByDefault = this.fromApiJsonHelper
+                    .extractBooleanNamed(LoanProductConstants.REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME, element);
+            baseDataValidator.reset().parameter(LoanProductConstants.REDISCOUNT_SIMULTANEOUS_BY_DEFAULT_PARAM_NAME)
+                    .value(simultaneousByDefault).ignoreIfNull().validateForBooleanValue();
+        }
+
+        final BigDecimal fundingRateParam = this.fromApiJsonHelper
+                .parameterExists(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME, element)
+                        ? this.fromApiJsonHelper.extractBigDecimalWithLocaleNamed(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME,
+                                element)
+                        : null;
+
+        if (!isRediscounted) {
+            if (fundingRateParam != null) {
+                baseDataValidator.reset().parameter(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME).value(fundingRateParam)
+                        .ignoreIfNull().zeroOrPositiveAmount();
+            }
+            return;
+        }
+
+        final Long effectiveFundId = (loanProduct == null || this.fromApiJsonHelper.parameterExists(FUND_ID, element))
+                ? this.fromApiJsonHelper.extractLongNamed(FUND_ID, element)
+                : (loanProduct.getFund() != null ? loanProduct.getFund().getId() : null);
+        baseDataValidator.reset().parameter(FUND_ID).value(effectiveFundId).notNull().integerGreaterThanZero();
+
+        final BigDecimal effectiveFundingRate = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME, element))
+                        ? fundingRateParam
+                        : loanProduct.getRediscountFundingRate();
+        baseDataValidator.reset().parameter(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME).value(effectiveFundingRate).notNull()
+                .positiveAmount();
+
+        final boolean isFloating = this.fromApiJsonHelper.parameterExists(IS_LINKED_TO_FLOATING_INTEREST_RATES, element)
+                ? Boolean.TRUE.equals(this.fromApiJsonHelper.extractBooleanNamed(IS_LINKED_TO_FLOATING_INTEREST_RATES, element))
+                : (loanProduct != null && loanProduct.isLinkedToFloatingInterestRate());
+
+        if (!isFloating) {
+            final BigDecimal annualRate = resolveEffectiveAnnualNominalInterestRate(element, loanProduct);
+            if (effectiveFundingRate != null && annualRate != null && effectiveFundingRate.compareTo(annualRate) > 0) {
+                baseDataValidator.reset().parameter(LoanProductConstants.REDISCOUNT_FUNDING_RATE_PARAM_NAME).value(effectiveFundingRate)
+                        .failWithCode("cannot.exceed.annual.nominal.interest.rate",
+                                "Rediscount funding rate cannot exceed annual nominal interest rate");
+            }
+        }
+
+        Integer effectiveAccountingRule = this.fromApiJsonHelper.parameterExists(ACCOUNTING_RULE, element)
+                ? this.fromApiJsonHelper.extractIntegerNamed(ACCOUNTING_RULE, element, Locale.getDefault())
+                : (loanProduct != null && loanProduct.getAccountingRule() != null ? loanProduct.getAccountingRule().getValue() : null);
+
+        if (effectiveAccountingRule != null && effectiveAccountingRule >= 2) {
+            final boolean requiresAllInPayload = loanProduct == null || !loanProduct.isRediscounted()
+                    || loanProduct.getAccountingRule() == null || loanProduct.getAccountingRule().getValue() < 2;
+            for (final LoanProductAccountingParams param : List.of(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME,
+                    LoanProductAccountingParams.REDISCOUNT_LIABILITY, LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE)) {
+                if (requiresAllInPayload || this.fromApiJsonHelper.parameterExists(param.getValue(), element)) {
+                    final Long accountId = this.fromApiJsonHelper.extractLongNamed(param.getValue(), element);
+                    baseDataValidator.reset().parameter(param.getValue()).value(accountId).notNull().integerGreaterThanZero();
+                }
+            }
+        }
+    }
+
+    private BigDecimal resolveEffectiveAnnualNominalInterestRate(final JsonElement element, final LoanProduct loanProduct) {
+        final BigDecimal interestRatePerPeriod = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(INTEREST_RATE_PER_PERIOD, element))
+                        ? this.fromApiJsonHelper.extractBigDecimalWithLocaleNamed(INTEREST_RATE_PER_PERIOD, element)
+                        : loanProduct.getLoanProductRelatedDetail().getNominalInterestRatePerPeriod();
+
+        final Integer interestRateFrequencyType = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(INTEREST_RATE_FREQUENCY_TYPE, element))
+                        ? this.fromApiJsonHelper.extractIntegerNamed(INTEREST_RATE_FREQUENCY_TYPE, element, Locale.getDefault())
+                        : loanProduct.getLoanProductRelatedDetail().getInterestPeriodFrequencyType().getValue();
+
+        final Integer numberOfRepayments = (loanProduct == null || this.fromApiJsonHelper.parameterExists(NUMBER_OF_REPAYMENTS, element))
+                ? this.fromApiJsonHelper.extractIntegerWithLocaleNamed(NUMBER_OF_REPAYMENTS, element)
+                : loanProduct.getNumberOfRepayments();
+
+        final Integer repaymentEvery = (loanProduct == null || this.fromApiJsonHelper.parameterExists(REPAYMENT_EVERY, element))
+                ? this.fromApiJsonHelper.extractIntegerWithLocaleNamed(REPAYMENT_EVERY, element)
+                : loanProduct.getLoanProductRelatedDetail().getRepayEvery();
+
+        final Integer repaymentFrequencyType = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(REPAYMENT_FREQUENCY_TYPE, element))
+                        ? this.fromApiJsonHelper.extractIntegerNamed(REPAYMENT_FREQUENCY_TYPE, element, Locale.getDefault())
+                        : loanProduct.getLoanProductRelatedDetail().getRepaymentPeriodFrequencyType().getValue();
+
+        final Integer daysInYearType = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(LoanProductConstants.DAYS_IN_YEAR_TYPE_PARAMETER_NAME, element))
+                        ? this.fromApiJsonHelper.extractIntegerNamed(LoanProductConstants.DAYS_IN_YEAR_TYPE_PARAMETER_NAME, element,
+                                Locale.getDefault())
+                        : loanProduct.getLoanProductRelatedDetail().getDaysInYearType();
+
+        if (interestRatePerPeriod == null || interestRateFrequencyType == null || numberOfRepayments == null || repaymentEvery == null
+                || repaymentFrequencyType == null || daysInYearType == null) {
+            return null;
+        }
+        final PeriodFrequencyType interestFreq = PeriodFrequencyType.fromInt(interestRateFrequencyType);
+        final PeriodFrequencyType repaymentFreq = PeriodFrequencyType.fromInt(repaymentFrequencyType);
+        final DaysInYearType daysInYear = DaysInYearType.fromInt(daysInYearType);
+        if (interestFreq == PeriodFrequencyType.INVALID || repaymentFreq == PeriodFrequencyType.INVALID
+                || daysInYear == DaysInYearType.INVALID) {
+            return null;
+        }
+        return APR_CALCULATOR.calculateFrom(interestFreq, interestRatePerPeriod, numberOfRepayments, repaymentEvery, repaymentFreq,
+                daysInYear);
     }
 
     private Integer defaultToZeroIfNull(Integer value) {

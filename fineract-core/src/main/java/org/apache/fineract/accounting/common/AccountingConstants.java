@@ -59,6 +59,9 @@ public final class AccountingConstants {
         INCOME_FROM_DISCOUNT_FEE(24), //
         FEES_RECEIVABLE(25), //
         PENALTIES_RECEIVABLE(26), //
+        REDISCOUNT_INTERMEDIATION_INCOME(27), //
+        REDISCOUNT_LIABILITY(28), //
+        REDISCOUNT_INTEREST_EXPENSE(29), //
         ;
 
         private final Integer value;
@@ -119,6 +122,9 @@ public final class AccountingConstants {
         DEFERRED_INCOME_LIABILITY(23), //
         BUY_DOWN_EXPENSE(24), //
         INCOME_FROM_BUY_DOWN(25), //
+        REDISCOUNT_INTERMEDIATION_INCOME(27), //
+        REDISCOUNT_LIABILITY(28), //
+        REDISCOUNT_INTEREST_EXPENSE(29), //
         ;
 
         private final Integer value;
@@ -195,6 +201,9 @@ public final class AccountingConstants {
         CAPITALIZED_INCOME_CLASSIFICATION_TO_INCOME_ACCOUNT_MAPPINGS("capitalizedIncomeClassificationToIncomeAccountMappings"), //
         BUYDOWN_FEE_CLASSIFICATION_TO_INCOME_ACCOUNT_MAPPINGS("buydownfeeClassificationToIncomeAccountMappings"), //
         CLASSIFICATION_CODE_VALUE_ID("classificationCodeValueId"), //
+        REDISCOUNT_INTERMEDIATION_INCOME("intermediationIncomeAccountId"), //
+        REDISCOUNT_LIABILITY("rediscountLiabilityAccountId"), //
+        REDISCOUNT_INTEREST_EXPENSE("rediscountInterestExpenseAccountId"), //
         ;
 
         private final String value;
@@ -243,6 +252,9 @@ public final class AccountingConstants {
         BUY_DOWN_EXPENSE("buyDownExpenseAccount"), //
         INCOME_FROM_BUY_DOWN("incomeFromBuyDownAccount"), //
         INCOME_FROM_DISCOUNT_FEE("incomeFromDiscountFeeAccount"), //
+        REDISCOUNT_INTERMEDIATION_INCOME("intermediationIncomeAccount"), //
+        REDISCOUNT_LIABILITY("rediscountLiabilityAccount"), //
+        REDISCOUNT_INTEREST_EXPENSE("rediscountInterestExpenseAccount"), //
         ;
 
         private final String value;

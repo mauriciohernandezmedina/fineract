@@ -472,8 +472,11 @@ public class CashBasedAccountingProcessorForLoan implements AccountingProcessorF
             this.helper.createCreditJournalEntryForLoan(office, currencyCode, FinancialActivity.LIABILITY_TRANSFER.getValue(),
                     loanProductId, paymentTypeId, loanId, transactionId, transactionDate, loanTransactionDTO.getAmount());
         } else {
-            this.helper.createCreditJournalEntryForLoan(office, currencyCode, CashAccountsForLoan.FUND_SOURCE.getValue(), loanProductId,
-                    paymentTypeId, loanId, transactionId, transactionDate, loanTransactionDTO.getAmount());
+            final int creditAccountType = loanTransactionDTO.isRediscountSimultaneousDisbursement()
+                    ? CashAccountsForLoan.REDISCOUNT_LIABILITY.getValue()
+                    : CashAccountsForLoan.FUND_SOURCE.getValue();
+            this.helper.createCreditJournalEntryForLoan(office, currencyCode, creditAccountType, loanProductId, paymentTypeId, loanId,
+                    transactionId, transactionDate, loanTransactionDTO.getAmount());
         }
     }
 
@@ -755,8 +758,22 @@ public class CashBasedAccountingProcessorForLoan implements AccountingProcessorF
 
         if (interestAmount != null && interestAmount.compareTo(BigDecimal.ZERO) > 0) {
             totalDebitAmount = totalDebitAmount.add(interestAmount);
-            this.helper.createCreditJournalEntryForLoan(office, currencyCode, CashAccountsForLoan.INTEREST_ON_LOANS, loanProductId,
-                    paymentTypeId, loanId, transactionId, transactionDate, interestAmount);
+            if (loanTransactionDTO.getRediscountFundedInterest() != null
+                    || loanTransactionDTO.getRediscountIntermediationInterest() != null) {
+                final BigDecimal funded = MathUtil.nullToZero(loanTransactionDTO.getRediscountFundedInterest());
+                final BigDecimal intermediation = MathUtil.nullToZero(loanTransactionDTO.getRediscountIntermediationInterest());
+                if (funded.compareTo(BigDecimal.ZERO) > 0) {
+                    this.helper.createCreditJournalEntryForLoan(office, currencyCode, CashAccountsForLoan.INTEREST_ON_LOANS, loanProductId,
+                            paymentTypeId, loanId, transactionId, transactionDate, funded);
+                }
+                if (intermediation.compareTo(BigDecimal.ZERO) > 0) {
+                    this.helper.createCreditJournalEntryForLoan(office, currencyCode, CashAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME,
+                            loanProductId, paymentTypeId, loanId, transactionId, transactionDate, intermediation);
+                }
+            } else {
+                this.helper.createCreditJournalEntryForLoan(office, currencyCode, CashAccountsForLoan.INTEREST_ON_LOANS, loanProductId,
+                        paymentTypeId, loanId, transactionId, transactionDate, interestAmount);
+            }
             if (loanTransactionDTO.getTransactionType().isGoodwillCredit()) {
                 loanCommonAccountingHelper.populateDebitAccountEntry(loanProductId, interestAmount,
                         CashAccountsForLoan.INCOME_FROM_GOODWILL_CREDIT_INTEREST.getValue(), debitAccountMapForGoodwillCredit,
@@ -966,8 +983,23 @@ public class CashBasedAccountingProcessorForLoan implements AccountingProcessorF
 
         if (interestAmount != null && interestAmount.compareTo(BigDecimal.ZERO) > 0) {
             totalDebitAmount = totalDebitAmount.add(interestAmount);
-            this.helper.createDebitJournalEntryForLoan(office, currencyCode, CashAccountsForLoan.INTEREST_ON_LOANS.getValue(),
-                    loanProductId, paymentTypeId, loanId, transactionId, transactionDate, interestAmount);
+            if (loanTransactionDTO.getRediscountFundedInterest() != null
+                    || loanTransactionDTO.getRediscountIntermediationInterest() != null) {
+                final BigDecimal funded = MathUtil.nullToZero(loanTransactionDTO.getRediscountFundedInterest());
+                final BigDecimal intermediation = MathUtil.nullToZero(loanTransactionDTO.getRediscountIntermediationInterest());
+                if (funded.compareTo(BigDecimal.ZERO) > 0) {
+                    this.helper.createDebitJournalEntryForLoan(office, currencyCode, CashAccountsForLoan.INTEREST_ON_LOANS.getValue(),
+                            loanProductId, paymentTypeId, loanId, transactionId, transactionDate, funded);
+                }
+                if (intermediation.compareTo(BigDecimal.ZERO) > 0) {
+                    this.helper.createDebitJournalEntryForLoan(office, currencyCode,
+                            CashAccountsForLoan.REDISCOUNT_INTERMEDIATION_INCOME.getValue(), loanProductId, paymentTypeId, loanId,
+                            transactionId, transactionDate, intermediation);
+                }
+            } else {
+                this.helper.createDebitJournalEntryForLoan(office, currencyCode, CashAccountsForLoan.INTEREST_ON_LOANS.getValue(),
+                        loanProductId, paymentTypeId, loanId, transactionId, transactionDate, interestAmount);
+            }
         }
 
         if (feesAmount != null && feesAmount.compareTo(BigDecimal.ZERO) > 0) {

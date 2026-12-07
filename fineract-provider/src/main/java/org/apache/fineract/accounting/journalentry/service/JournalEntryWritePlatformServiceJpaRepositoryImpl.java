@@ -105,6 +105,9 @@ import org.apache.fineract.portfolio.loanaccount.domain.LoanTransaction;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanTransactionRelation;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanTransactionRelationTypeEnum;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanTransactionRepository;
+import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountRateHistory;
+import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountRateHistoryRepository;
+import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountInterestSplitCalculator;
 import org.apache.fineract.portfolio.loanproduct.service.LoanEnumerations;
 import org.apache.fineract.portfolio.paymentdetail.domain.PaymentDetail;
 import org.apache.fineract.portfolio.paymentdetail.service.PaymentDetailWritePlatformService;
@@ -140,6 +143,8 @@ public class JournalEntryWritePlatformServiceJpaRepositoryImpl implements Journa
     private final ExternalAssetOwnerRepository externalAssetOwnerRepository;
     private final LoanAmortizationAllocationMappingRepository loanAmortizationAllocationMappingRepository;
     private final LoanTransactionRepository loanTransactionRepository;
+    private final LoanRediscountRateHistoryRepository loanRediscountRateHistoryRepository;
+    private final LoanRediscountInterestSplitCalculator loanRediscountInterestSplitCalculator;
 
     @Transactional
     @Override
@@ -1022,6 +1027,24 @@ public class JournalEntryWritePlatformServiceJpaRepositoryImpl implements Journa
 
         // Set loanToLoanTransfer
         transactionDTO.setLoanToLoanTransfer(false);
+
+        final Loan loan = loanTransaction.getLoan();
+        if (loan != null && loan.isRediscounted()) {
+            if (transactionDTO.getType().isDisbursement()) {
+                transactionDTO.setRediscountSimultaneousDisbursement(loan.isRediscountSimultaneousDisbursement());
+            }
+            if (loanTransaction.getInterestPortion() != null && loanTransaction.getInterestPortion().compareTo(BigDecimal.ZERO) > 0) {
+                final List<LoanRediscountRateHistory> rateHistory = loan.getId() != null
+                        ? this.loanRediscountRateHistoryRepository.findByLoanIdOrderByEffectiveFromDateAscIdAsc(loan.getId())
+                        : List.of();
+                final LoanRediscountInterestSplitCalculator.InterestSplit split = this.loanRediscountInterestSplitCalculator
+                        .computeSplit(loan, loanTransaction, rateHistory);
+                if (split != null) {
+                    transactionDTO.setRediscountFundedInterest(split.fundedInterest());
+                    transactionDTO.setRediscountIntermediationInterest(split.intermediationInterest());
+                }
+            }
+        }
 
         return transactionDTO;
     }

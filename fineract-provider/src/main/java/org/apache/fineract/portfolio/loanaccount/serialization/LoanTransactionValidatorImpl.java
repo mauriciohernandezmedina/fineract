@@ -154,6 +154,13 @@ public class LoanTransactionValidatorImpl implements LoanTransactionValidator {
             baseDataValidator.reset().parameter(LoanApiConstants.fixedEmiAmountParameterName).value(emiAmount).ignoreIfNull()
                     .positiveAmount().notGreaterThanMax(principal);
 
+            if (this.fromApiJsonHelper.parameterExists(LoanApiConstants.rediscountSimultaneousDisbursementParameterName, element)) {
+                final Boolean rediscountSimultaneousDisbursement = this.fromApiJsonHelper
+                        .extractBooleanNamed(LoanApiConstants.rediscountSimultaneousDisbursementParameterName, element);
+                baseDataValidator.reset().parameter(LoanApiConstants.rediscountSimultaneousDisbursementParameterName)
+                        .value(rediscountSimultaneousDisbursement).ignoreIfNull().validateForBooleanValue();
+            }
+
             validatePaymentDetails(baseDataValidator, element);
 
             if (command.parameterExists("postDatedChecks")) {
@@ -971,7 +978,8 @@ public class LoanTransactionValidatorImpl implements LoanTransactionValidator {
             disbursementParameters = new HashSet<>(Arrays.asList("actualDisbursementDate", "externalId", "note", "locale", "dateFormat",
                     "paymentTypeId", "accountNumber", "checkNumber", "routingCode", "receiptNumber", "bankNumber", "adjustRepaymentDate",
                     LoanApiConstants.principalDisbursedParameterName, LoanApiConstants.fixedEmiAmountParameterName,
-                    LoanApiConstants.postDatedChecks, LoanApiConstants.disbursementNetDisbursalAmountParameterName));
+                    LoanApiConstants.postDatedChecks, LoanApiConstants.disbursementNetDisbursalAmountParameterName,
+                    LoanApiConstants.rediscountSimultaneousDisbursementParameterName));
         }
         return disbursementParameters;
     }

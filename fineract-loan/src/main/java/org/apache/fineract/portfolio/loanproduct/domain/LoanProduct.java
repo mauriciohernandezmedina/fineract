@@ -231,6 +231,15 @@ public class LoanProduct extends AbstractPersistableCustom<Long> {
     @Column(name = "repayment_start_date_type_enum", nullable = false)
     private RepaymentStartDateType repaymentStartDateType;
 
+    @Column(name = "is_rediscounted", nullable = false)
+    private boolean isRediscounted = false;
+
+    @Column(name = "rediscount_funding_rate", scale = 6, precision = 19)
+    private BigDecimal rediscountFundingRate;
+
+    @Column(name = "rediscount_simultaneous_by_default", nullable = false)
+    private boolean rediscountSimultaneousByDefault = true;
+
     public void updateLoanProductInRelatedClasses() {
         if (this.isInterestRecalculationEnabled()) {
             this.productInterestRecalculationDetails.updateProduct(this);

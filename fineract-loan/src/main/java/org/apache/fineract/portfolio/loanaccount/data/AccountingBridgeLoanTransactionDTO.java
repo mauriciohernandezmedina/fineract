@@ -25,6 +25,7 @@ import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
 
 @Data
 @NoArgsConstructor
@@ -52,5 +53,11 @@ public class AccountingBridgeLoanTransactionDTO {
     private BigDecimal penaltyPaid;
     private LoanChargeData loanChargeData;
     private boolean loanToLoanTransfer;
+    @Setter
+    private boolean rediscountSimultaneousDisbursement;
+    @Setter
+    private BigDecimal rediscountFundedInterest;
+    @Setter
+    private BigDecimal rediscountIntermediationInterest;
 
 }

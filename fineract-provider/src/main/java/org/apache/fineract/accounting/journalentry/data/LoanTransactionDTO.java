@@ -70,4 +70,13 @@ public class LoanTransactionDTO {
     /** Used by accounting processors to split the fee income credit into net income + tax liability entries */
     @Setter
     private List<ChargeTaxPaymentDTO> chargeTaxPayments = new ArrayList<>();
+
+    @Setter
+    private boolean rediscountSimultaneousDisbursement;
+
+    @Setter
+    private BigDecimal rediscountFundedInterest;
+
+    @Setter
+    private BigDecimal rediscountIntermediationInterest;
 }

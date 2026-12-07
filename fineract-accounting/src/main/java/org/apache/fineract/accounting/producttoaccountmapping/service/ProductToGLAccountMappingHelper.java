@@ -107,6 +107,9 @@ public class ProductToGLAccountMappingHelper {
                 optionalProductToGLAccountMappingEntries.add(LoanProductAccountingParams.INCOME_FROM_CAPITALIZATION.getValue());
                 optionalProductToGLAccountMappingEntries.add(LoanProductAccountingParams.BUY_DOWN_EXPENSE.getValue());
                 optionalProductToGLAccountMappingEntries.add(LoanProductAccountingParams.INCOME_FROM_BUY_DOWN.getValue());
+                optionalProductToGLAccountMappingEntries.add(LoanProductAccountingParams.REDISCOUNT_INTERMEDIATION_INCOME.getValue());
+                optionalProductToGLAccountMappingEntries.add(LoanProductAccountingParams.REDISCOUNT_LIABILITY.getValue());
+                optionalProductToGLAccountMappingEntries.add(LoanProductAccountingParams.REDISCOUNT_INTEREST_EXPENSE.getValue());
 
                 if (optionalProductToGLAccountMappingEntries.contains(paramName)) {
                     saveProductToAccountMapping(element, paramName, productId, accountTypeId, expectedAccountType, portfolioProductType);

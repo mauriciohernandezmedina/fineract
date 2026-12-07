@@ -184,7 +184,10 @@ public class LoanAssemblerImpl implements LoanAssembler {
                 : loanProduct.getTransactionProcessingStrategyCode();
         final LoanRepaymentScheduleTransactionProcessor transactionProcessingStrategy = this.loanRepaymentScheduleTransactionProcessorFactory
                 .determineProcessor(transactionProcessingStrategyCode);
-        final Fund fund = findFundByIdIfProvided(fundId);
+        Fund fund = findFundByIdIfProvided(fundId);
+        if (fund == null && loanProduct.isRediscounted()) {
+            fund = loanProduct.getFund();
+        }
         final Staff loanOfficer = findLoanOfficerByIdIfProvided(loanOfficerId);
         CodeValue loanPurpose = null;
         if (loanPurposeId != null) {
@@ -285,6 +288,16 @@ public class LoanAssemblerImpl implements LoanAssembler {
                     isEnableInstallmentLevelDelinquency, submittedOnDate, allowFullTermForTranche);
         } else {
             throw new IllegalStateException("No loan application exists for either a client or group (or both).");
+        }
+
+        if (loanProduct.isRediscounted()) {
+            loanApplication.setRediscounted(true);
+            BigDecimal rediscountFundingRate = this.fromApiJsonHelper
+                    .extractBigDecimalWithLocaleNamed(LoanApiConstants.rediscountFundingRateParameterName, element);
+            if (rediscountFundingRate == null) {
+                rediscountFundingRate = loanProduct.getRediscountFundingRate();
+            }
+            loanApplication.setRediscountFundingRate(rediscountFundingRate);
         }
 
         loanSchedule.updateLoanSchedule(loanApplication, loanScheduleModel);
@@ -617,6 +630,30 @@ public class LoanAssemblerImpl implements LoanAssembler {
             changes.put(LoanApiConstants.fundIdParameterName, newValue);
             final Fund fund = findFundByIdIfProvided(newValue);
             loan.updateFund(fund);
+        }
+
+        if (loan.isSubmittedAndPendingApproval()) {
+            if (loanProduct.isRediscounted()) {
+                loan.setRediscounted(true);
+                if (loan.getFund() == null && loanProduct.getFund() != null
+                        && !command.parameterExists(LoanApiConstants.fundIdParameterName)) {
+                    loan.updateFund(loanProduct.getFund());
+                }
+                if (command.isChangeInBigDecimalParameterNamed(LoanApiConstants.rediscountFundingRateParameterName,
+                        loan.getRediscountFundingRate())) {
+                    final BigDecimal newValue = command
+                            .bigDecimalValueOfParameterNamed(LoanApiConstants.rediscountFundingRateParameterName);
+                    changes.put(LoanApiConstants.rediscountFundingRateParameterName, newValue);
+                    loan.setRediscountFundingRate(newValue);
+                } else if (loan.getRediscountFundingRate() == null) {
+                    loan.setRediscountFundingRate(loanProduct.getRediscountFundingRate());
+                }
+            } else {
+                if (loan.isRediscounted() || loan.getRediscountFundingRate() != null) {
+                    loan.setRediscounted(false);
+                    loan.setRediscountFundingRate(null);
+                }
+            }
         }
 
         Long existingLoanOfficerId = null;

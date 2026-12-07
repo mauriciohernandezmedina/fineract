@@ -27,6 +27,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import lombok.Getter;
+import lombok.Setter;
 import org.apache.fineract.accounting.common.AccountingEnumerations;
 import org.apache.fineract.accounting.common.AccountingRuleType;
 import org.apache.fineract.accounting.glaccount.data.GLAccountData;
@@ -268,6 +269,13 @@ public class LoanProductData implements Serializable {
     private final List<CodeValueData> buydownFeeClassificationOptions;
     private List<ClassificationToGLAccountData> capitalizedIncomeClassificationToIncomeAccountMappings;
     private List<ClassificationToGLAccountData> buydownFeeClassificationToIncomeAccountMappings;
+
+    @Setter
+    private boolean isRediscounted;
+    @Setter
+    private BigDecimal rediscountFundingRate;
+    @Setter
+    private boolean rediscountSimultaneousByDefault = true;
 
     /**
      * Used when returning lookup information about loan product for dropdowns.
@@ -1294,6 +1302,9 @@ public class LoanProductData implements Serializable {
         this.buydownFeeClassificationOptions = buydownFeeClassificationOptions;
         this.buydownFeeClassificationToIncomeAccountMappings = productData.buydownFeeClassificationToIncomeAccountMappings;
         this.capitalizedIncomeClassificationToIncomeAccountMappings = productData.capitalizedIncomeClassificationToIncomeAccountMappings;
+        this.isRediscounted = productData.isRediscounted;
+        this.rediscountFundingRate = productData.rediscountFundingRate;
+        this.rediscountSimultaneousByDefault = productData.rediscountSimultaneousByDefault;
     }
 
     private Collection<ChargeData> nullIfEmpty(final Collection<ChargeData> charges) {
