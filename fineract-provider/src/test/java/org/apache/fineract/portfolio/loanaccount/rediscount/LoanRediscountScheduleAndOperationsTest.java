@@ -18,6 +18,7 @@
  */
 package org.apache.fineract.portfolio.loanaccount.rediscount;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -39,6 +40,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -56,10 +58,12 @@ import org.apache.fineract.accounting.journalentry.domain.JournalEntryType;
 import org.apache.fineract.accounting.journalentry.service.AccountingProcessorHelper;
 import org.apache.fineract.infrastructure.businessdate.domain.BusinessDateType;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
+import org.apache.fineract.infrastructure.core.api.JsonQuery;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.core.exception.UnsupportedParameterException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.ExternalIdFactory;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
@@ -69,6 +73,7 @@ import org.apache.fineract.organisation.monetary.data.CurrencyData;
 import org.apache.fineract.organisation.monetary.domain.MonetaryCurrency;
 import org.apache.fineract.organisation.monetary.domain.MoneyHelper;
 import org.apache.fineract.organisation.monetary.mapper.CurrencyMapper;
+import org.apache.fineract.organisation.monetary.service.CurrencyReadPlatformService;
 import org.apache.fineract.organisation.office.domain.Office;
 import org.apache.fineract.organisation.workingdays.domain.WorkingDays;
 import org.apache.fineract.portfolio.PortfolioProductType;
@@ -88,6 +93,7 @@ import org.apache.fineract.portfolio.loanaccount.domain.LoanRepaymentScheduleTra
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanStatus;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanSummary;
+import org.apache.fineract.portfolio.loanaccount.domain.LoanTermVariationType;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanTermVariations;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanTransactionRepository;
 import org.apache.fineract.portfolio.loanaccount.domain.transactionprocessor.impl.InterestPrincipalPenaltyFeesOrderLoanRepaymentScheduleTransactionProcessor;
@@ -95,12 +101,20 @@ import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.CumulativeD
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.DefaultPaymentPeriodsInOneYearCalculator;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.DefaultScheduledDateGenerator;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanApplicationTerms;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanRepaymentScheduleHistory;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanRepaymentScheduleHistoryRepository;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleGeneratorFactory;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleModel;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleModelPeriod;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleProcessingType;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleType;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.service.LoanScheduleAssembler;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.service.LoanScheduleCalculationPlatformServiceImpl;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.service.LoanScheduleHistoryWritePlatformService;
 import org.apache.fineract.portfolio.loanaccount.mapper.LoanTermVariationsMapper;
 import org.apache.fineract.portfolio.loanaccount.rediscount.data.RediscountBatchPayResultData;
 import org.apache.fineract.portfolio.loanaccount.rediscount.data.RediscountBatchRateChangeResultData;
+import org.apache.fineract.portfolio.loanaccount.rediscount.data.RediscountRateChangePreviewData;
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountActivationMode;
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountInstallment;
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountInstallmentRepository;
@@ -112,11 +126,17 @@ import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscoun
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountTransaction;
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountTransactionRepository;
 import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountAccountingService;
+import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountReadPlatformServiceImpl;
 import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountScheduleCalculator;
 import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountWritePlatformServiceImpl;
+import org.apache.fineract.portfolio.loanaccount.serialization.LoanApplicationValidator;
 import org.apache.fineract.portfolio.loanaccount.serialization.LoanChargeValidator;
+import org.apache.fineract.portfolio.loanaccount.serialization.LoanScheduleValidator;
 import org.apache.fineract.portfolio.loanaccount.service.ILoanUtilService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanAccrualsProcessingService;
 import org.apache.fineract.portfolio.loanaccount.service.LoanBalanceService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanChargeService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanUtilService;
 import org.apache.fineract.portfolio.loanaccount.service.ReprocessLoanTransactionsService;
 import org.apache.fineract.portfolio.loanaccount.service.schedule.LoanScheduleComponent;
 import org.apache.fineract.portfolio.loanproduct.domain.AmortizationMethod;
@@ -128,6 +148,7 @@ import org.apache.fineract.portfolio.loanproduct.domain.RepaymentStartDateType;
 import org.apache.fineract.portfolio.paymentdetail.domain.PaymentDetail;
 import org.apache.fineract.portfolio.paymentdetail.service.PaymentDetailWritePlatformService;
 import org.apache.fineract.portfolio.paymenttype.domain.PaymentType;
+import org.apache.fineract.portfolio.paymenttype.service.PaymentTypeReadService;
 import org.apache.fineract.useradministration.domain.AppUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -135,6 +156,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
@@ -171,6 +193,14 @@ class LoanRediscountScheduleAndOperationsTest {
     private ReprocessLoanTransactionsService reprocessLoanTransactionsService;
     @Mock
     private LoanBalanceService loanBalanceService;
+    @Mock
+    private LoanScheduleHistoryWritePlatformService loanScheduleHistoryWritePlatformService;
+    @Mock
+    private LoanRepaymentScheduleHistoryRepository loanRepaymentScheduleHistoryRepository;
+    @Mock
+    private LoanChargeService loanChargeService;
+    @Mock
+    private LoanAccrualsProcessingService loanAccrualsProcessingService;
 
     private FromJsonHelper fromJsonHelper;
     private LoanRediscountScheduleCalculator scheduleCalculator;
@@ -200,7 +230,9 @@ class LoanRediscountScheduleAndOperationsTest {
         service = new LoanRediscountWritePlatformServiceImpl(context, fromJsonHelper, loanRepositoryWrapper, obligationRepository,
                 installmentRepository, transactionRepository, rateHistoryRepository, scheduleCalculator, accountingService,
                 paymentDetailWritePlatformService, loanUtilService, new LoanTermVariationsMapper(), loanScheduleFactory,
-                transactionProcessorFactory, loanScheduleComponent, reprocessLoanTransactionsService);
+                transactionProcessorFactory, loanScheduleComponent, reprocessLoanTransactionsService,
+                loanScheduleHistoryWritePlatformService, loanRepaymentScheduleHistoryRepository, loanChargeService,
+                loanAccrualsProcessingService);
 
         postedJournalEntries = new ArrayList<>();
         storedObligationsByLoanId = new HashMap<>();
@@ -306,6 +338,8 @@ class LoanRediscountScheduleAndOperationsTest {
             ReflectionTestUtils.setField(pt, "id", 5L);
             return PaymentDetail.instance(pt, null, null, null, null, null);
         });
+        lenient().when(loanScheduleHistoryWritePlatformService.createLoanScheduleArchive(any(), any(), any()))
+                .thenReturn(List.of(mock(LoanRepaymentScheduleHistory.class)));
     }
 
     @AfterEach
@@ -632,6 +666,381 @@ class LoanRediscountScheduleAndOperationsTest {
         verify(repo).findByStatusesAndFundIdAndProductId(statuses, 2L, 5L);
     }
 
+    @Test
+    void shouldPassRateDecreaseToClientAndReduceClientInstallmentPreservingPrincipal() {
+        CumulativeDecliningBalanceInterestLoanScheduleGenerator realGenerator = setupRealCumulativeGenerator();
+
+        // 1. Rate decrease 8.0% -> 7.0% from installment 1 (empty retainedInstallments) on French PMT loan (10.5% ->
+        // 9.5%)
+        Loan loanFromInst1 = buildEqualInstallmentLoan(40L, new BigDecimal("10000.00"), new BigDecimal("10.500000"),
+                new BigDecimal("8.000000"), 12, realGenerator);
+        when(loanRepositoryWrapper.findOneWithNotFoundDetection(40L, true)).thenReturn(loanFromInst1);
+        when(loanRepositoryWrapper.saveAndFlush(loanFromInst1)).thenReturn(loanFromInst1);
+
+        service.createObligationOnDisbursement(loanFromInst1, DISBURSEMENT_DATE, true);
+        LoanRediscountObligation ob1 = storedObligationsByLoanId.get(40L);
+
+        BigDecimal initialClientEmi1 = loanFromInst1.getRepaymentScheduleInstallments().get(0).getDue(USD).getAmount();
+        service.changeRate(40L, jsonCmd("{\"effectiveFromDate\":\"2026-01-01\",\"newFundingAnnualRate\":7.000000,\"passToClient\":true}"));
+
+        BigDecimal newClientEmi1 = loanFromInst1.getRepaymentScheduleInstallments().get(0).getDue(USD).getAmount();
+        assertTrue(newClientEmi1.compareTo(initialClientEmi1) < 0,
+                "Expected client EMI after 8%->7% reduction (" + newClientEmi1 + ") to be < initial (" + initialClientEmi1 + ")");
+        assertEquals(0, new BigDecimal("7.000000").compareTo(ob1.getCurrentFundingRate()));
+        assertEquals(0, new BigDecimal("10000.00").compareTo(sumClientPrincipal(loanFromInst1)));
+        assertEquals(12, loanFromInst1.getRepaymentScheduleInstallments().size());
+        verify(loanScheduleHistoryWritePlatformService).createLoanScheduleArchive(any(), eq(loanFromInst1), eq(null));
+        verify(loanRepaymentScheduleHistoryRepository).saveAll(any());
+        verify(loanAccrualsProcessingService).reprocessExistingAccruals(loanFromInst1, true);
+        verify(loanChargeService).recalculateAllCharges(loanFromInst1);
+        verify(reprocessLoanTransactionsService).reprocessTransactions(loanFromInst1);
+
+        // 2. Rate decrease 8.0% -> 7.0% from installment 3 (intermediate) preserves installments 1..2 intact
+        Loan loanFromInst3 = buildEqualInstallmentLoan(41L, new BigDecimal("10000.00"), new BigDecimal("10.500000"),
+                new BigDecimal("8.000000"), 12, realGenerator);
+        when(loanRepositoryWrapper.findOneWithNotFoundDetection(41L, true)).thenReturn(loanFromInst3);
+        when(loanRepositoryWrapper.saveAndFlush(loanFromInst3)).thenReturn(loanFromInst3);
+
+        service.createObligationOnDisbursement(loanFromInst3, DISBURSEMENT_DATE, true);
+        BigDecimal inst1PrincipalBefore = loanFromInst3.getRepaymentScheduleInstallments().get(0).getPrincipal();
+        BigDecimal inst1InterestBefore = loanFromInst3.getRepaymentScheduleInstallments().get(0).getInterestCharged();
+        BigDecimal inst2PrincipalBefore = loanFromInst3.getRepaymentScheduleInstallments().get(1).getPrincipal();
+        BigDecimal inst2InterestBefore = loanFromInst3.getRepaymentScheduleInstallments().get(1).getInterestCharged();
+        BigDecimal inst3EmiBefore = loanFromInst3.getRepaymentScheduleInstallments().get(2).getDue(USD).getAmount();
+
+        service.changeRate(41L, jsonCmd("{\"effectiveFromDate\":\"2026-03-01\",\"newFundingAnnualRate\":7.000000,\"passToClient\":true}"));
+
+        assertEquals(0, inst1PrincipalBefore.compareTo(loanFromInst3.getRepaymentScheduleInstallments().get(0).getPrincipal()));
+        assertEquals(0, inst1InterestBefore.compareTo(loanFromInst3.getRepaymentScheduleInstallments().get(0).getInterestCharged()));
+        assertEquals(0, inst2PrincipalBefore.compareTo(loanFromInst3.getRepaymentScheduleInstallments().get(1).getPrincipal()));
+        assertEquals(0, inst2InterestBefore.compareTo(loanFromInst3.getRepaymentScheduleInstallments().get(1).getInterestCharged()));
+        BigDecimal inst3EmiAfter = loanFromInst3.getRepaymentScheduleInstallments().get(2).getDue(USD).getAmount();
+        assertTrue(inst3EmiAfter.compareTo(inst3EmiBefore) < 0,
+                "Expected installment 3 EMI (" + inst3EmiAfter + ") to decrease from " + inst3EmiBefore);
+        assertEquals(0, new BigDecimal("10000.00").compareTo(sumClientPrincipal(loanFromInst3)));
+    }
+
+    @Test
+    void shouldAdvanceAutomaticallyToNextUnpaidInstallmentInBothSchedulesWhenClientAlreadyPaid() {
+        CumulativeDecliningBalanceInterestLoanScheduleGenerator realGenerator = setupRealCumulativeGenerator();
+
+        Loan loan = buildEqualInstallmentLoan(42L, new BigDecimal("10000.00"), new BigDecimal("10.500000"), new BigDecimal("8.000000"), 6,
+                realGenerator);
+        when(loanRepositoryWrapper.findOneWithNotFoundDetection(42L, true)).thenReturn(loan);
+        when(loanRepositoryWrapper.saveAndFlush(loan)).thenReturn(loan);
+
+        service.createObligationOnDisbursement(loan, DISBURSEMENT_DATE, true);
+        LoanRediscountObligation ob = storedObligationsByLoanId.get(42L);
+
+        // Client completely paid installment 1 and partially paid installment 2, while Fund has NOT been paid yet
+        LoanRepaymentScheduleInstallment clientInst1 = loan.getRepaymentScheduleInstallments().get(0);
+        clientInst1.setPrincipalCompleted(clientInst1.getPrincipal());
+        clientInst1.setInterestPaid(clientInst1.getInterestCharged());
+        ReflectionTestUtils.setField(clientInst1, "obligationsMet", true);
+
+        LoanRepaymentScheduleInstallment clientInst2 = loan.getRepaymentScheduleInstallments().get(1);
+        clientInst2.setPrincipalCompleted(new BigDecimal("100.00"));
+        BigDecimal inst2PrincipalBefore = clientInst2.getPrincipal();
+        BigDecimal inst2InterestBefore = clientInst2.getInterestCharged();
+        BigDecimal inst3EmiBefore = loan.getRepaymentScheduleInstallments().get(2).getDue(USD).getAmount();
+
+        service.changeRate(42L, jsonCmd("{\"effectiveFromDate\":\"2026-01-01\",\"newFundingAnnualRate\":7.000000,\"passToClient\":true}"));
+
+        // Must advance automatically to installment 3 in BOTH schedules
+        assertEquals(0, new BigDecimal("8.000000").compareTo(ob.getInstallments().get(0).getFundingAnnualRate()));
+        assertEquals(0, new BigDecimal("8.000000").compareTo(ob.getInstallments().get(1).getFundingAnnualRate()));
+        assertEquals(0, new BigDecimal("7.000000").compareTo(ob.getInstallments().get(2).getFundingAnnualRate()));
+        assertEquals(0, inst2PrincipalBefore.compareTo(loan.getRepaymentScheduleInstallments().get(1).getPrincipal()));
+        assertEquals(0, inst2InterestBefore.compareTo(loan.getRepaymentScheduleInstallments().get(1).getInterestCharged()));
+        assertTrue(loan.getRepaymentScheduleInstallments().get(2).getDue(USD).getAmount().compareTo(inst3EmiBefore) < 0);
+        assertEquals(0, new BigDecimal("10000.00").compareTo(sumClientPrincipal(loan)));
+    }
+
+    @Test
+    void shouldDeactivateConflictingFutureEmiVariationsAndRejectProgressiveLoansOnPassToClient() {
+        CumulativeDecliningBalanceInterestLoanScheduleGenerator realGenerator = setupRealCumulativeGenerator();
+
+        Loan loan = buildEqualInstallmentLoan(43L, new BigDecimal("10000.00"), new BigDecimal("10.500000"), new BigDecimal("8.000000"), 6,
+                realGenerator);
+        when(loanRepositoryWrapper.findOneWithNotFoundDetection(43L, true)).thenReturn(loan);
+        when(loanRepositoryWrapper.saveAndFlush(loan)).thenReturn(loan);
+
+        // Attach a future fixed EMI variation (e.g., from simulator) starting on installment 2
+        BigDecimal originalEmi = loan.getRepaymentScheduleInstallments().get(1).getDue(USD).getAmount();
+        LoanTermVariations oldEmiVariation = new LoanTermVariations(LoanTermVariationType.EMI_AMOUNT.getValue(),
+                loan.getRepaymentScheduleInstallments().get(1).getDueDate(), originalEmi, null, false, loan);
+        loan.getLoanTermVariations().add(oldEmiVariation);
+
+        service.createObligationOnDisbursement(loan, DISBURSEMENT_DATE, true);
+        service.changeRate(43L, jsonCmd("{\"effectiveFromDate\":\"2026-02-01\",\"newFundingAnnualRate\":7.000000,\"passToClient\":true}"));
+
+        assertFalse(oldEmiVariation.isActive(), "Conflicting future EMI variation must be deactivated");
+        BigDecimal newInst2Emi = loan.getRepaymentScheduleInstallments().get(1).getDue(USD).getAmount();
+        assertTrue(newInst2Emi.compareTo(originalEmi) < 0,
+                "Deactivating conflicting EMI variation must allow client EMI (" + newInst2Emi + ") to decrease from " + originalEmi);
+        assertEquals(0, new BigDecimal("10000.00").compareTo(sumClientPrincipal(loan)));
+
+        // Progressive loan with passToClient = true must be rejected cleanly
+        Loan progressiveLoan = buildRediscountedLoan(44L, new BigDecimal("1000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"),
+                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, 4, DaysInYearType.DAYS_365, false,
+                AmortizationMethod.EQUAL_INSTALLMENTS, LoanScheduleType.PROGRESSIVE);
+        when(loanRepositoryWrapper.findOneWithNotFoundDetection(44L, true)).thenReturn(progressiveLoan);
+        service.createObligationOnDisbursement(progressiveLoan, DISBURSEMENT_DATE, true);
+
+        assertThrows(GeneralPlatformDomainRuleException.class, () -> service.changeRate(44L,
+                jsonCmd("{\"effectiveFromDate\":\"2026-01-01\",\"newFundingAnnualRate\":6.000000,\"passToClient\":true}")));
+    }
+
+    @Test
+    void shouldAlignPreviewAndBatchRateChangeWithUnchangedRateProgressiveAndClientPaidSafeguards() {
+        CumulativeDecliningBalanceInterestLoanScheduleGenerator realGenerator = setupRealCumulativeGenerator();
+        LoanRediscountReadPlatformServiceImpl readService = new LoanRediscountReadPlatformServiceImpl(context, loanRepositoryWrapper,
+                obligationRepository, rateHistoryRepository, mock(PaymentTypeReadService.class), mock(JdbcTemplate.class));
+
+        // 1. Eligible cumulative loan whose client already paid installment 1 (Fund unpaid) -> auto-advances to
+        // installment 2
+        Loan loan1 = buildEqualInstallmentLoan(50L, new BigDecimal("10000.00"), new BigDecimal("10.500000"), new BigDecimal("8.000000"), 6,
+                realGenerator);
+        LoanRepaymentScheduleInstallment loan1Inst1 = loan1.getRepaymentScheduleInstallments().get(0);
+        loan1Inst1.setPrincipalCompleted(loan1Inst1.getPrincipal());
+        loan1Inst1.setInterestPaid(loan1Inst1.getInterestCharged());
+        ReflectionTestUtils.setField(loan1Inst1, "obligationsMet", true);
+
+        // 2. Loan already at target rate 7.000000 -> rate unchanged
+        Loan loan2 = buildEqualInstallmentLoan(51L, new BigDecimal("10000.00"), new BigDecimal("9.500000"), new BigDecimal("7.000000"), 6,
+                realGenerator);
+        when(loanRepositoryWrapper.findOneWithNotFoundDetection(51L, true)).thenReturn(loan2);
+
+        // 3. Progressive loan -> ineligible when passToClient = true
+        Loan loan3 = buildRediscountedLoan(52L, new BigDecimal("1000.00"), new BigDecimal("10.500000"), new BigDecimal("8.000000"),
+                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, 4, DaysInYearType.DAYS_365, false,
+                AmortizationMethod.EQUAL_INSTALLMENTS, LoanScheduleType.PROGRESSIVE);
+
+        // 4. Loan with low client rate (8.5%) -> exceeds client rate when passToClient = false and newRate = 9.0%
+        Loan loan4 = buildEqualInstallmentLoan(53L, new BigDecimal("5000.00"), new BigDecimal("8.500000"), new BigDecimal("8.000000"), 6,
+                realGenerator);
+
+        service.createObligationOnDisbursement(loan1, DISBURSEMENT_DATE, true);
+        service.createObligationOnDisbursement(loan2, DISBURSEMENT_DATE, true);
+        service.createObligationOnDisbursement(loan3, DISBURSEMENT_DATE, true);
+        service.createObligationOnDisbursement(loan4, DISBURSEMENT_DATE, true);
+
+        LoanRediscountObligation ob1 = storedObligationsByLoanId.get(50L);
+        LoanRediscountObligation ob2 = storedObligationsByLoanId.get(51L);
+        LoanRediscountObligation ob3 = storedObligationsByLoanId.get(52L);
+        LoanRediscountObligation ob4 = storedObligationsByLoanId.get(53L);
+
+        when(obligationRepository.findFiltered(null, null,
+                List.of(LoanRediscountObligationStatus.PENDING_ACTIVATION.getValue(), LoanRediscountObligationStatus.ACTIVE.getValue())))
+                .thenReturn(List.of(ob1, ob2, ob3));
+
+        List<RediscountRateChangePreviewData> previews = readService.previewRateChange(null, null, LocalDate.of(2026, 1, 1),
+                new BigDecimal("7.000000"), true);
+        assertEquals(3, previews.size());
+        assertTrue(previews.get(0).isEligible());
+        assertEquals(2, previews.get(0).getEffectiveFromInstallmentNumber());
+        assertEquals(0, new BigDecimal("9.500000").compareTo(previews.get(0).getProjectedClientRate()));
+        assertFalse(previews.get(1).isEligible());
+        assertEquals("error.msg.loan.rediscount.rate.unchanged", previews.get(1).getIneligibleReason());
+        assertFalse(previews.get(2).isEligible());
+        assertEquals("error.msg.loan.rediscount.progressive.rate.change.not.supported", previews.get(2).getIneligibleReason());
+
+        // Individual unchanged rate change rejects cleanly
+        GeneralPlatformDomainRuleException unchangedEx = assertThrows(GeneralPlatformDomainRuleException.class,
+                () -> service.changeRate(51L,
+                        jsonCmd("{\"effectiveFromDate\":\"2026-01-01\",\"newFundingAnnualRate\":7.000000,\"passToClient\":true}")));
+        assertEquals("error.msg.loan.rediscount.rate.unchanged", unchangedEx.getGlobalisationMessageCode());
+
+        // Batch change with passToClient = true updates only loan1 (from installment 2) and skips loan2 & loan3 without
+        // rollback
+        BigDecimal loan1Inst2EmiBefore = loan1.getRepaymentScheduleInstallments().get(1).getDue(USD).getAmount();
+        RediscountBatchRateChangeResultData batchPassResult = service
+                .batchChangeRate(jsonCmd("{\"effectiveFromDate\":\"2026-01-01\",\"newFundingAnnualRate\":7.000000,\"passToClient\":true}"));
+
+        assertEquals(3, batchPassResult.getMatchedCount());
+        assertEquals(1, batchPassResult.getUpdatedCount());
+        assertEquals(2, batchPassResult.getSkippedCount());
+        assertEquals(List.of(50L), batchPassResult.getUpdatedLoanIds());
+        assertEquals(0, new BigDecimal("8.000000").compareTo(ob1.getInstallments().get(0).getFundingAnnualRate()));
+        assertEquals(0, new BigDecimal("7.000000").compareTo(ob1.getInstallments().get(1).getFundingAnnualRate()));
+        assertTrue(loan1.getRepaymentScheduleInstallments().get(1).getDue(USD).getAmount().compareTo(loan1Inst2EmiBefore) < 0);
+        assertEquals(0, new BigDecimal("10000.00").compareTo(sumClientPrincipal(loan1)));
+        assertEquals(1, storedRateHistory.stream().filter(rh -> Long.valueOf(51L).equals(rh.getLoanId())).count());
+
+        // Batch change with passToClient = false & 9.0% skips loan4 (9.0 > 8.5 clientRate) without rolling back loan1
+        when(obligationRepository.findFiltered(null, null,
+                List.of(LoanRediscountObligationStatus.PENDING_ACTIVATION.getValue(), LoanRediscountObligationStatus.ACTIVE.getValue())))
+                .thenReturn(List.of(ob1, ob4));
+        List<RediscountRateChangePreviewData> previewsNoPass = readService.previewRateChange(null, null, LocalDate.of(2026, 3, 1),
+                new BigDecimal("9.000000"), false);
+        assertTrue(previewsNoPass.get(0).isEligible());
+        assertFalse(previewsNoPass.get(1).isEligible());
+        assertEquals("error.msg.loan.rediscount.funding.rate.exceeds.client.rate", previewsNoPass.get(1).getIneligibleReason());
+
+        RediscountBatchRateChangeResultData batchNoPassResult = service.batchChangeRate(
+                jsonCmd("{\"effectiveFromDate\":\"2026-03-01\",\"newFundingAnnualRate\":9.000000,\"passToClient\":false}"));
+        assertEquals(2, batchNoPassResult.getMatchedCount());
+        assertEquals(1, batchNoPassResult.getUpdatedCount());
+        assertEquals(1, batchNoPassResult.getSkippedCount());
+        assertEquals(List.of(50L), batchNoPassResult.getUpdatedLoanIds());
+        assertEquals(0, new BigDecimal("9.000000").compareTo(ob1.getCurrentFundingRate()));
+        assertEquals(0, new BigDecimal("8.000000").compareTo(ob4.getCurrentFundingRate()));
+    }
+
+    @Test
+    void shouldAcceptRediscountFundingRateInLoanScheduleValidatorForModifyRecalculation() {
+        LoanScheduleValidator scheduleValidator = new LoanScheduleValidator(fromJsonHelper);
+
+        String modifyRediscountedLoanPayload = """
+                {
+                  "productId": 1,
+                  "fundId": 2,
+                  "submittedOnDate": "06 diciembre 2016",
+                  "expectedDisbursementDate": "30 mayo 2017",
+                  "linkAccountId": "",
+                  "createStandingInstructionAtDisbursement": "",
+                  "loanTermFrequency": 360,
+                  "loanTermFrequencyType": 2,
+                  "numberOfRepayments": 360,
+                  "repaymentEvery": 1,
+                  "repaymentFrequencyType": 2,
+                  "repaymentFrequencyNthDayType": "",
+                  "repaymentFrequencyDayOfWeekType": "",
+                  "repaymentsStartingFromDate": null,
+                  "interestChargedFromDate": null,
+                  "interestType": 0,
+                  "isEqualAmortization": false,
+                  "amortizationType": 1,
+                  "interestCalculationPeriodType": 1,
+                  "loanIdToClose": "",
+                  "isTopup": "",
+                  "transactionProcessingStrategyCode": "due-penalty-fee-interest-principal-in-advance-principal-penalty-fee-interest-strategy",
+                  "interestRateFrequencyType": 3,
+                  "allowFullTermForTranche": false,
+                  "rediscountFundingRate": 8,
+                  "interestRatePerPeriod": 9.5,
+                  "maxOutstandingLoanBalance": null,
+                  "collateral": [],
+                  "disbursementData": [],
+                  "clientId": 1,
+                  "charges": [],
+                  "dateFormat": "dd MMMM yyyy",
+                  "locale": "es_HN",
+                  "loanType": "individual",
+                  "principal": 454811.11
+                }
+                """;
+        assertDoesNotThrow(() -> scheduleValidator.validate(modifyRediscountedLoanPayload));
+
+        String standardLoanPayload = """
+                {
+                  "clientId": 1,
+                  "productId": 1,
+                  "loanType": "individual",
+                  "locale": "en",
+                  "dateFormat": "dd MMMM yyyy",
+                  "principal": "10000.00",
+                  "loanTermFrequency": 12,
+                  "loanTermFrequencyType": 2,
+                  "numberOfRepayments": 12,
+                  "repaymentEvery": 1,
+                  "repaymentFrequencyType": 2,
+                  "interestRatePerPeriod": 12,
+                  "amortizationType": 1,
+                  "interestType": 0,
+                  "interestCalculationPeriodType": 1,
+                  "expectedDisbursementDate": "01 January 2026",
+                  "transactionProcessingStrategyCode": "mifos-standard-strategy"
+                }
+                """;
+        assertDoesNotThrow(() -> scheduleValidator.validate(standardLoanPayload));
+
+        String unsupportedParamPayload = """
+                {
+                  "clientId": 1,
+                  "productId": 1,
+                  "loanType": "individual",
+                  "locale": "en",
+                  "dateFormat": "dd MMMM yyyy",
+                  "principal": "10000.00",
+                  "loanTermFrequency": 12,
+                  "loanTermFrequencyType": 2,
+                  "numberOfRepayments": 12,
+                  "repaymentEvery": 1,
+                  "repaymentFrequencyType": 2,
+                  "interestRatePerPeriod": 12,
+                  "amortizationType": 1,
+                  "interestType": 0,
+                  "interestCalculationPeriodType": 1,
+                  "expectedDisbursementDate": "01 January 2026",
+                  "transactionProcessingStrategyCode": "mifos-standard-strategy",
+                  "unsupportedCustomField": "invalid"
+                }
+                """;
+        assertThrows(UnsupportedParameterException.class, () -> scheduleValidator.validate(unsupportedParamPayload));
+
+        LoanScheduleAssembler scheduleAssembler = mock(LoanScheduleAssembler.class);
+        LoanScheduleModel expectedModel = mock(LoanScheduleModel.class);
+        JsonElement parsedModify = fromJsonHelper.parse(modifyRediscountedLoanPayload);
+        when(scheduleAssembler.assembleLoanScheduleFrom(parsedModify)).thenReturn(expectedModel);
+
+        LoanScheduleCalculationPlatformServiceImpl calculationService = new LoanScheduleCalculationPlatformServiceImpl(scheduleValidator,
+                scheduleAssembler, mock(LoanApplicationValidator.class), transactionProcessorFactory,
+                mock(CurrencyReadPlatformService.class), mock(LoanUtilService.class), loanRepositoryWrapper,
+                new LoanTermVariationsMapper());
+        JsonQuery query = JsonQuery.from(modifyRediscountedLoanPayload, parsedModify, fromJsonHelper);
+        LoanScheduleModel actualModel = calculationService.calculateLoanSchedule(query, false);
+        assertEquals(expectedModel, actualModel);
+        verify(scheduleAssembler).assembleLoanScheduleFrom(parsedModify);
+    }
+
+    private CumulativeDecliningBalanceInterestLoanScheduleGenerator setupRealCumulativeGenerator() {
+        CurrencyData usdData = new CurrencyData("USD", "US Dollar", 2, 1, "$", "USD");
+        CurrencyMapper currencyMapper = mock(CurrencyMapper.class);
+        lenient().when(currencyMapper.map(any(MonetaryCurrency.class))).thenReturn(usdData);
+        CumulativeDecliningBalanceInterestLoanScheduleGenerator realGenerator = new CumulativeDecliningBalanceInterestLoanScheduleGenerator(
+                new DefaultScheduledDateGenerator(), new DefaultPaymentPeriodsInOneYearCalculator(), mock(LoanTransactionRepository.class),
+                currencyMapper);
+        lenient().when(loanScheduleFactory.create(LoanScheduleType.CUMULATIVE, InterestMethod.DECLINING_BALANCE)).thenReturn(realGenerator);
+        lenient().when(transactionProcessorFactory.determineProcessor(any()))
+                .thenReturn(new InterestPrincipalPenaltyFeesOrderLoanRepaymentScheduleTransactionProcessor(mock(ExternalIdFactory.class),
+                        mock(LoanChargeValidator.class), loanBalanceService));
+        lenient().when(loanUtilService.buildScheduleGeneratorDTO(any(Loan.class), any())).thenAnswer(inv -> {
+            Loan l = inv.getArgument(0);
+            LocalDate recalcFrom = inv.getArgument(1);
+            return new ScheduleGeneratorDTO(loanScheduleFactory, usdData, recalcFrom,
+                    new HolidayDetailDTO(false, List.<Holiday>of(), createWorkingDays()), null, null, l.getExpectedFirstRepaymentOnDate(),
+                    null, 0L, null, null, null, false, 30, false, false, false, false, false);
+        });
+        return realGenerator;
+    }
+
+    private Loan buildEqualInstallmentLoan(final Long loanId, final BigDecimal principal, final BigDecimal clientRate,
+            final BigDecimal fundingRate, final int numberOfRepayments,
+            final CumulativeDecliningBalanceInterestLoanScheduleGenerator realGenerator) {
+        Loan loan = buildRediscountedLoan(loanId, principal, clientRate, fundingRate,
+                InterestCalculationPeriodMethod.SAME_AS_REPAYMENT_PERIOD, PeriodFrequencyType.MONTHS, 1, numberOfRepayments,
+                DaysInYearType.DAYS_365, false, AmortizationMethod.EQUAL_INSTALLMENTS, LoanScheduleType.CUMULATIVE);
+        ScheduleGeneratorDTO dto = loanUtilService.buildScheduleGeneratorDTO(loan, null);
+        LoanApplicationTerms terms = new LoanTermVariationsMapper().constructLoanApplicationTerms(dto, loan);
+        LoanScheduleModel model = realGenerator.generate(MoneyHelper.getMathContext(), terms, new HashSet<>(), dto.getHolidayDetailDTO());
+        List<LoanRepaymentScheduleInstallment> installments = new ArrayList<>();
+        for (LoanScheduleModelPeriod period : model.getPeriods()) {
+            if (period.isRepaymentPeriod()) {
+                installments.add(new LoanRepaymentScheduleInstallment(loan, period.periodNumber(), period.periodFromDate(),
+                        period.periodDueDate(), period.principalDue(), period.interestDue(), period.feeChargesDue(),
+                        period.penaltyChargesDue(), false, Set.of()));
+            }
+        }
+        ReflectionTestUtils.setField(loan, "repaymentScheduleInstallments", installments);
+        return loan;
+    }
+
+    private BigDecimal sumClientPrincipal(final Loan loan) {
+        return loan.getRepaymentScheduleInstallments().stream().filter(ci -> !ci.isDownPayment() && !ci.isAdditional())
+                .map(LoanRepaymentScheduleInstallment::getPrincipal).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     private void assignIds(final LoanRediscountObligation ob) {
         if (ob.getId() == null) {
             ReflectionTestUtils.setField(ob, "id", idSeq.incrementAndGet());
@@ -674,12 +1083,20 @@ class LoanRediscountScheduleAndOperationsTest {
     private Loan buildRediscountedLoan(final Long loanId, final BigDecimal principal, final BigDecimal clientRate,
             final BigDecimal fundingRate, final InterestCalculationPeriodMethod calcMethod, final PeriodFrequencyType frequency,
             final int repayEvery, final int numberOfRepayments, final DaysInYearType daysInYear, final boolean interestRecalc) {
+        return buildRediscountedLoan(loanId, principal, clientRate, fundingRate, calcMethod, frequency, repayEvery, numberOfRepayments,
+                daysInYear, interestRecalc, AmortizationMethod.EQUAL_PRINCIPAL, LoanScheduleType.CUMULATIVE);
+    }
+
+    private Loan buildRediscountedLoan(final Long loanId, final BigDecimal principal, final BigDecimal clientRate,
+            final BigDecimal fundingRate, final InterestCalculationPeriodMethod calcMethod, final PeriodFrequencyType frequency,
+            final int repayEvery, final int numberOfRepayments, final DaysInYearType daysInYear, final boolean interestRecalc,
+            final AmortizationMethod amortizationMethod, final LoanScheduleType scheduleType) {
         LoanProductRelatedDetail detail = new LoanProductRelatedDetail(USD, principal, clientRate, PeriodFrequencyType.YEARS, clientRate,
                 InterestMethod.DECLINING_BALANCE, calcMethod, false, repayEvery, frequency, numberOfRepayments, 0, 0, 0, 0,
-                AmortizationMethod.EQUAL_PRINCIPAL, BigDecimal.ZERO, 0, DaysInMonthType.DAYS_30.getValue(), daysInYear.getValue(),
-                interestRecalc, false, false, null, false, LoanScheduleType.CUMULATIVE, LoanScheduleProcessingType.HORIZONTAL, 0, false,
-                List.of(), LoanChargeOffBehaviour.REGULAR, false, DaysInYearCustomStrategyType.FULL_LEAP_YEAR, false, null, null, null,
-                null, false, null, null, null, false);
+                amortizationMethod, BigDecimal.ZERO, 0, DaysInMonthType.DAYS_30.getValue(), daysInYear.getValue(), interestRecalc, false,
+                false, null, false, scheduleType, LoanScheduleProcessingType.HORIZONTAL, 0, false, List.of(),
+                LoanChargeOffBehaviour.REGULAR, false, DaysInYearCustomStrategyType.FULL_LEAP_YEAR, false, null, null, null, null, false,
+                null, null, null, false);
 
         LoanProduct product = mock(LoanProduct.class);
         lenient().when(product.getId()).thenReturn(1L);

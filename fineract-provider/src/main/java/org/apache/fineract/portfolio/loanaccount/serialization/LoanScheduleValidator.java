@@ -77,7 +77,7 @@ public final class LoanScheduleValidator {
             LoanProductConstants.ENABLE_DOWN_PAYMENT, LoanProductConstants.DISBURSED_AMOUNT_PERCENTAGE_DOWN_PAYMENT,
             LoanProductConstants.ENABLE_AUTO_REPAYMENT_DOWN_PAYMENT, LoanProductConstants.INTEREST_RECOGNITION_ON_DISBURSEMENT_DATE,
             LoanProductConstants.ALLOW_FULL_TERM_FOR_TRANCHE_PARAM_NAME, LoanApiConstants.REPAYMENT_START_DATE_TYPE,
-            LoanApiConstants.loanTermVariationsParameterName));
+            LoanApiConstants.loanTermVariationsParameterName, LoanApiConstants.rediscountFundingRateParameterName));
 
     private final FromJsonHelper fromApiJsonHelper;
 

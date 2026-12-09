@@ -26,7 +26,9 @@ import java.time.Year;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.organisation.monetary.domain.MonetaryCurrency;
 import org.apache.fineract.organisation.monetary.domain.MoneyHelper;
@@ -398,6 +400,76 @@ public class LoanRediscountScheduleCalculator {
                 }
             }
         }
+    }
+
+    public static LoanRediscountInstallment findTargetInstallmentForRateChange(final List<LoanRediscountInstallment> sortedMirror,
+            final Loan loan, final LocalDate effectiveFromDate, final boolean passToClient) {
+        if (effectiveFromDate == null) {
+            return null;
+        }
+        if (!passToClient) {
+            return findTargetMirrorInstallment(sortedMirror, effectiveFromDate);
+        }
+
+        final List<LoanRepaymentScheduleInstallment> clientInstallments = loan.getRepaymentScheduleInstallments().stream()
+                .filter(ci -> !ci.isDownPayment() && !ci.isAdditional())
+                .sorted(Comparator.comparing(LoanRepaymentScheduleInstallment::getInstallmentNumber)).toList();
+
+        Integer firstSafeClientInstallmentNumber = null;
+        for (int i = clientInstallments.size() - 1; i >= 0; i--) {
+            final LoanRepaymentScheduleInstallment ci = clientInstallments.get(i);
+            if (isClientInstallmentCompletelyUnpaid(ci)) {
+                firstSafeClientInstallmentNumber = ci.getInstallmentNumber();
+            } else {
+                break;
+            }
+        }
+        if (firstSafeClientInstallmentNumber == null) {
+            return null;
+        }
+
+        final Map<Integer, LoanRepaymentScheduleInstallment> clientByNumber = new HashMap<>();
+        for (final LoanRepaymentScheduleInstallment ci : clientInstallments) {
+            clientByNumber.put(ci.getInstallmentNumber(), ci);
+        }
+
+        final int minSafeNumber = firstSafeClientInstallmentNumber;
+        LoanRediscountInstallment match = sortedMirror.stream()
+                .filter(inst -> !inst.isObligationsMet() && inst.getInstallmentNumber() >= minSafeNumber
+                        && !inst.getFromDate().isBefore(effectiveFromDate)
+                        && isClientInstallmentCompletelyUnpaid(clientByNumber.get(inst.getInstallmentNumber())))
+                .findFirst().orElse(null);
+
+        if (match == null) {
+            match = sortedMirror.stream()
+                    .filter(inst -> !inst.isObligationsMet() && inst.getInstallmentNumber() >= minSafeNumber
+                            && inst.getDueDate().isAfter(effectiveFromDate)
+                            && isClientInstallmentCompletelyUnpaid(clientByNumber.get(inst.getInstallmentNumber())))
+                    .findFirst().orElse(null);
+        }
+        return match;
+    }
+
+    public static boolean isClientInstallmentCompletelyUnpaid(final LoanRepaymentScheduleInstallment ci) {
+        if (ci == null || ci.isObligationsMet()) {
+            return false;
+        }
+        return nonNull(ci.getPrincipalCompleted()).compareTo(BigDecimal.ZERO) == 0
+                && nonNull(ci.getInterestPaid()).compareTo(BigDecimal.ZERO) == 0
+                && nonNull(ci.getFeeChargesPaid()).compareTo(BigDecimal.ZERO) == 0
+                && nonNull(ci.getPenaltyChargesPaid()).compareTo(BigDecimal.ZERO) == 0
+                && nonNull(ci.getInterestWaived()).compareTo(BigDecimal.ZERO) == 0;
+    }
+
+    private static LoanRediscountInstallment findTargetMirrorInstallment(final List<LoanRediscountInstallment> sorted,
+            final LocalDate effectiveFromDate) {
+        LoanRediscountInstallment match = sorted.stream()
+                .filter(inst -> !inst.isObligationsMet() && !inst.getFromDate().isBefore(effectiveFromDate)).findFirst().orElse(null);
+        if (match == null) {
+            match = sorted.stream().filter(inst -> !inst.isObligationsMet() && inst.getDueDate().isAfter(effectiveFromDate)).findFirst()
+                    .orElse(null);
+        }
+        return match;
     }
 
     private LoanProductRelatedDetail resolveLoanDetail(final Loan loan) {

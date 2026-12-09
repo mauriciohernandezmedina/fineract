@@ -57,7 +57,9 @@ import org.apache.fineract.portfolio.loanaccount.domain.LoanRepaymentScheduleTra
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanTransaction;
 import org.apache.fineract.portfolio.loanaccount.domain.transactionprocessor.LoanRepaymentScheduleTransactionProcessor;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanRepaymentScheduleHistoryRepository;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleGeneratorFactory;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.service.LoanScheduleHistoryWritePlatformService;
 import org.apache.fineract.portfolio.loanaccount.mapper.LoanTermVariationsMapper;
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountInstallmentRepository;
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountObligationRepository;
@@ -68,6 +70,8 @@ import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscou
 import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountScheduleCalculator;
 import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountWritePlatformServiceImpl;
 import org.apache.fineract.portfolio.loanaccount.service.ILoanUtilService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanAccrualsProcessingService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanChargeService;
 import org.apache.fineract.portfolio.loanaccount.service.ReprocessLoanTransactionsService;
 import org.apache.fineract.portfolio.loanaccount.service.schedule.LoanScheduleComponent;
 import org.apache.fineract.portfolio.loanproduct.domain.AdvancedPaymentAllocationsJsonParser;
@@ -235,7 +239,9 @@ class StandardLoanNonRegressionAccountingTest {
                 new LoanRediscountScheduleCalculator(), mock(LoanRediscountAccountingService.class),
                 mock(PaymentDetailWritePlatformService.class), mock(ILoanUtilService.class), new LoanTermVariationsMapper(),
                 mock(LoanScheduleGeneratorFactory.class), mock(LoanRepaymentScheduleTransactionProcessorFactory.class),
-                mock(LoanScheduleComponent.class), mock(ReprocessLoanTransactionsService.class));
+                mock(LoanScheduleComponent.class), mock(ReprocessLoanTransactionsService.class),
+                mock(LoanScheduleHistoryWritePlatformService.class), mock(LoanRepaymentScheduleHistoryRepository.class),
+                mock(LoanChargeService.class), mock(LoanAccrualsProcessingService.class));
 
         Loan standardLoan = mock(Loan.class);
         when(standardLoan.isRediscounted()).thenReturn(false);

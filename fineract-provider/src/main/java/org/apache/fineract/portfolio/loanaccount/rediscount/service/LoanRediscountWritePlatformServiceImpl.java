@@ -25,6 +25,7 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,8 +55,11 @@ import org.apache.fineract.portfolio.loanaccount.domain.LoanTermVariations;
 import org.apache.fineract.portfolio.loanaccount.domain.transactionprocessor.LoanRepaymentScheduleTransactionProcessor;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.data.LoanScheduleDTO;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanApplicationTerms;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanRepaymentScheduleHistory;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanRepaymentScheduleHistoryRepository;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleGenerator;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleGeneratorFactory;
+import org.apache.fineract.portfolio.loanaccount.loanschedule.service.LoanScheduleHistoryWritePlatformService;
 import org.apache.fineract.portfolio.loanaccount.mapper.LoanTermVariationsMapper;
 import org.apache.fineract.portfolio.loanaccount.rediscount.data.RediscountBatchPayResultData;
 import org.apache.fineract.portfolio.loanaccount.rediscount.data.RediscountBatchRateChangeResultData;
@@ -72,6 +76,8 @@ import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscoun
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountTransactionRepository;
 import org.apache.fineract.portfolio.loanaccount.rediscount.domain.LoanRediscountTransactionType;
 import org.apache.fineract.portfolio.loanaccount.service.ILoanUtilService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanAccrualsProcessingService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanChargeService;
 import org.apache.fineract.portfolio.loanaccount.service.ReprocessLoanTransactionsService;
 import org.apache.fineract.portfolio.loanaccount.service.schedule.LoanScheduleComponent;
 import org.apache.fineract.portfolio.paymentdetail.domain.PaymentDetail;
@@ -105,6 +111,10 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
     private final LoanRepaymentScheduleTransactionProcessorFactory transactionProcessorFactory;
     private final LoanScheduleComponent loanScheduleComponent;
     private final ReprocessLoanTransactionsService reprocessLoanTransactionsService;
+    private final LoanScheduleHistoryWritePlatformService loanScheduleHistoryWritePlatformService;
+    private final LoanRepaymentScheduleHistoryRepository loanRepaymentScheduleHistoryRepository;
+    private final LoanChargeService loanChargeService;
+    private final LoanAccrualsProcessingService loanAccrualsProcessingService;
 
     @Override
     @Transactional
@@ -647,10 +657,28 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
             return false;
         }
 
+        final BigDecimal currentFundingRate = obligation.getCurrentFundingRate();
+        if (currentFundingRate != null && newFundingAnnualRate.compareTo(currentFundingRate) == 0) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.rate.unchanged",
+                        "New funding annual rate matches current funding annual rate", newFundingAnnualRate);
+            }
+            return false;
+        }
+
+        if (passToClient && loan.isProgressiveSchedule()) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.progressive.rate.change.not.supported",
+                        "Passing rediscount funding rate changes to progressive loan schedules is not supported", loan.getId());
+            }
+            return false;
+        }
+
         final List<LoanRediscountInstallment> sortedInstallments = obligation.getInstallments().stream()
                 .sorted(Comparator.comparing(LoanRediscountInstallment::getInstallmentNumber)).toList();
 
-        final LoanRediscountInstallment targetInstallment = findTargetMirrorInstallment(sortedInstallments, effectiveFromDate);
+        final LoanRediscountInstallment targetInstallment = LoanRediscountScheduleCalculator
+                .findTargetInstallmentForRateChange(sortedInstallments, loan, effectiveFromDate, passToClient);
         if (targetInstallment == null) {
             if (failIfNoEligibleInstallment) {
                 throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.no.eligible.installment.for.rate.change",
@@ -659,7 +687,6 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
             return false;
         }
 
-        final BigDecimal currentFundingRate = obligation.getCurrentFundingRate();
         final BigDecimal currentClientRate = resolveCurrentClientRate(loan, targetInstallment.getFromDate());
         final BigDecimal currentMargin = currentClientRate.subtract(currentFundingRate);
         final BigDecimal newClientRate;
@@ -667,15 +694,21 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
         if (passToClient) {
             newClientRate = newFundingAnnualRate.add(currentMargin);
             if (newClientRate.compareTo(BigDecimal.ZERO) <= 0 || newFundingAnnualRate.compareTo(newClientRate) > 0) {
-                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.invalid.client.rate",
-                        "Computed client annual rate is invalid", newClientRate);
+                if (failIfNoEligibleInstallment) {
+                    throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.invalid.client.rate",
+                            "Computed client annual rate is invalid", newClientRate);
+                }
+                return false;
             }
             regenerateClientScheduleForRateChange(loan, targetInstallment, newClientRate);
         } else {
             if (newFundingAnnualRate.compareTo(currentClientRate) > 0) {
-                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.funding.rate.exceeds.client.rate",
-                        "New funding annual rate cannot exceed client annual rate when passToClient is false", newFundingAnnualRate,
-                        currentClientRate);
+                if (failIfNoEligibleInstallment) {
+                    throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.funding.rate.exceeds.client.rate",
+                            "New funding annual rate cannot exceed client annual rate when passToClient is false", newFundingAnnualRate,
+                            currentClientRate);
+                }
+                return false;
             }
             newClientRate = currentClientRate;
         }
@@ -697,17 +730,45 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
 
     private void regenerateClientScheduleForRateChange(final Loan loan, final LoanRediscountInstallment targetMirrorInstallment,
             final BigDecimal newClientRate) {
+        if (loan.isProgressiveSchedule()) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.progressive.rate.change.not.supported",
+                    "Passing rediscount funding rate changes to progressive loan schedules is not supported", loan.getId());
+        }
+
         final LoanRepaymentScheduleInstallment targetClientInstallment = loan.getRepaymentScheduleInstallments().stream()
                 .filter(ci -> !ci.isDownPayment() && !ci.isAdditional()
                         && targetMirrorInstallment.getInstallmentNumber().equals(ci.getInstallmentNumber()))
                 .findFirst().orElse(null);
 
-        final LocalDate rescheduleFromDueDate = targetClientInstallment != null ? targetClientInstallment.getDueDate()
-                : targetMirrorInstallment.getDueDate();
+        if (targetClientInstallment == null
+                || !LoanRediscountScheduleCalculator.isClientInstallmentCompletelyUnpaid(targetClientInstallment)) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.no.eligible.installment.for.rate.change",
+                    "No unpaid client installment eligible for rate change from " + targetMirrorInstallment.getFromDate(), loan.getId());
+        }
+
+        final LocalDate rescheduleFromDueDate = targetClientInstallment.getDueDate();
+        final List<LoanRepaymentScheduleInstallment> regularBefore = loan.getRepaymentScheduleInstallments().stream()
+                .filter(ci -> !ci.isDownPayment() && !ci.isAdditional())
+                .sorted(Comparator.comparing(LoanRepaymentScheduleInstallment::getInstallmentNumber)).toList();
+        final BigDecimal expectedTotalPrincipal = regularBefore.stream().map(ci -> nonNull(ci.getPrincipal())).reduce(BigDecimal.ZERO,
+                BigDecimal::add);
+        final Map<Integer, RetainedInstallmentSnapshot> retainedSnapshot = new LinkedHashMap<>();
+        for (final LoanRepaymentScheduleInstallment ci : regularBefore) {
+            if (ci.getDueDate() != null && ci.getDueDate().isBefore(rescheduleFromDueDate)) {
+                retainedSnapshot.put(ci.getInstallmentNumber(), new RetainedInstallmentSnapshot(ci.getFromDate(), ci.getDueDate(),
+                        nonNull(ci.getPrincipal()), nonNull(ci.getInterestCharged())));
+            }
+        }
+
+        final Collection<LoanRepaymentScheduleHistory> history = loanScheduleHistoryWritePlatformService
+                .createLoanScheduleArchive(loan.getRepaymentScheduleInstallments(), loan, null);
+        if (history != null && !history.isEmpty()) {
+            loanRepaymentScheduleHistoryRepository.saveAll(history);
+        }
 
         for (final LoanTermVariations existing : loan.getActiveLoanTermVariations()) {
-            if (existing.getTermType().isInterestRateFromInstallment() && existing.fetchTermApplicaDate() != null
-                    && !existing.fetchTermApplicaDate().isBefore(rescheduleFromDueDate)) {
+            if ((existing.getTermType().isInterestRateFromInstallment() || existing.getTermType().isEMIAmountVariation())
+                    && existing.fetchTermApplicaDate() != null && !existing.fetchTermApplicaDate().isBefore(rescheduleFromDueDate)) {
                 existing.markAsInactive();
             }
         }
@@ -732,7 +793,57 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
         } else if (loanScheduleDTO.getLoanScheduleModel() != null) {
             loanScheduleComponent.updateLoanSchedule(loan, loanScheduleDTO.getLoanScheduleModel());
         }
+
+        loanAccrualsProcessingService.reprocessExistingAccruals(loan, true);
+        loanChargeService.recalculateAllCharges(loan);
         reprocessLoanTransactionsService.reprocessTransactions(loan);
+
+        validateRegeneratedClientScheduleInvariants(loan, expectedTotalPrincipal, retainedSnapshot);
+    }
+
+    private void validateRegeneratedClientScheduleInvariants(final Loan loan, final BigDecimal expectedTotalPrincipal,
+            final Map<Integer, RetainedInstallmentSnapshot> retainedSnapshot) {
+        final List<LoanRepaymentScheduleInstallment> regularAfter = loan.getRepaymentScheduleInstallments().stream()
+                .filter(ci -> !ci.isDownPayment() && !ci.isAdditional())
+                .sorted(Comparator.comparing(LoanRepaymentScheduleInstallment::getInstallmentNumber)).toList();
+
+        if (regularAfter.isEmpty()) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.schedule.regeneration.empty",
+                    "Regenerated client repayment schedule cannot be empty", loan.getId());
+        }
+
+        BigDecimal actualTotalPrincipal = BigDecimal.ZERO;
+        final Map<Integer, LoanRepaymentScheduleInstallment> afterByNumber = new HashMap<>();
+        for (final LoanRepaymentScheduleInstallment ci : regularAfter) {
+            final BigDecimal principal = nonNull(ci.getPrincipal());
+            final BigDecimal interest = nonNull(ci.getInterestCharged());
+            if (principal.compareTo(BigDecimal.ZERO) < 0 || interest.compareTo(BigDecimal.ZERO) < 0) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.schedule.regeneration.negative.amount",
+                        "Regenerated client repayment schedule contains negative amounts", loan.getId(), ci.getInstallmentNumber());
+            }
+            actualTotalPrincipal = actualTotalPrincipal.add(principal);
+            afterByNumber.put(ci.getInstallmentNumber(), ci);
+        }
+
+        if (actualTotalPrincipal.compareTo(expectedTotalPrincipal) != 0) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.schedule.regeneration.principal.mismatch",
+                    "Regenerated client repayment schedule failed principal conservation check", expectedTotalPrincipal,
+                    actualTotalPrincipal);
+        }
+
+        for (final Map.Entry<Integer, RetainedInstallmentSnapshot> entry : retainedSnapshot.entrySet()) {
+            final LoanRepaymentScheduleInstallment retained = afterByNumber.get(entry.getKey());
+            final RetainedInstallmentSnapshot expected = entry.getValue();
+            if (retained == null || !expected.fromDate().equals(retained.getFromDate()) || !expected.dueDate().equals(retained.getDueDate())
+                    || expected.principal().compareTo(nonNull(retained.getPrincipal())) != 0
+                    || expected.interestCharged().compareTo(nonNull(retained.getInterestCharged())) != 0) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.schedule.regeneration.retained.mutated",
+                        "Regenerated client repayment schedule mutated already paid/retained installment", loan.getId(), entry.getKey());
+            }
+        }
+    }
+
+    private record RetainedInstallmentSnapshot(LocalDate fromDate, LocalDate dueDate, BigDecimal principal, BigDecimal interestCharged) {
     }
 
     private void undoInstallmentPayment(final LoanRediscountObligation obligation, final BigDecimal principalToUndo,
@@ -810,7 +921,8 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
             final LoanRediscountRateHistory tranche) {
         final List<LoanRediscountInstallment> sorted = obligation.getInstallments().stream()
                 .sorted(Comparator.comparing(LoanRediscountInstallment::getInstallmentNumber)).toList();
-        final LoanRediscountInstallment target = findTargetMirrorInstallment(sorted, tranche.getEffectiveFromDate());
+        final LoanRediscountInstallment target = LoanRediscountScheduleCalculator.findTargetInstallmentForRateChange(sorted, loan,
+                tranche.getEffectiveFromDate(), false);
         if (target == null) {
             return;
         }
@@ -840,17 +952,6 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
             }
         }
         obligation.getInstallments().removeIf(inst -> !sourceNums.contains(inst.getInstallmentNumber()));
-    }
-
-    private LoanRediscountInstallment findTargetMirrorInstallment(final List<LoanRediscountInstallment> sorted,
-            final LocalDate effectiveFromDate) {
-        LoanRediscountInstallment match = sorted.stream()
-                .filter(inst -> !inst.isObligationsMet() && !inst.getFromDate().isBefore(effectiveFromDate)).findFirst().orElse(null);
-        if (match == null) {
-            match = sorted.stream().filter(inst -> !inst.isObligationsMet() && inst.getDueDate().isAfter(effectiveFromDate)).findFirst()
-                    .orElse(null);
-        }
-        return match;
     }
 
     private List<LoanRediscountInstallment> resolvePaymentCandidates(final LoanRediscountObligation obligation,

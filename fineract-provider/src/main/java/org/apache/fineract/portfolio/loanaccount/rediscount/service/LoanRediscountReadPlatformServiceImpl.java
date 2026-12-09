@@ -214,15 +214,8 @@ public class LoanRediscountReadPlatformServiceImpl implements LoanRediscountRead
             final List<LoanRediscountInstallment> sorted = obligation.getInstallments().stream()
                     .sorted(Comparator.comparing(LoanRediscountInstallment::getInstallmentNumber)).toList();
 
-            LoanRediscountInstallment target = null;
-            if (effectiveFromDate != null) {
-                target = sorted.stream().filter(i -> !i.isObligationsMet() && !i.getFromDate().isBefore(effectiveFromDate)).findFirst()
-                        .orElse(null);
-                if (target == null) {
-                    target = sorted.stream().filter(i -> !i.isObligationsMet() && i.getDueDate().isAfter(effectiveFromDate)).findFirst()
-                            .orElse(null);
-                }
-            }
+            final LoanRediscountInstallment target = (passToClient && loan.isProgressiveSchedule()) ? null
+                    : LoanRediscountScheduleCalculator.findTargetInstallmentForRateChange(sorted, loan, effectiveFromDate, passToClient);
 
             final Integer targetInstallmentNumber = target != null ? target.getInstallmentNumber() : null;
             final int affectedCount = targetInstallmentNumber == null ? 0
@@ -237,13 +230,20 @@ public class LoanRediscountReadPlatformServiceImpl implements LoanRediscountRead
             if (newFundingAnnualRate == null || newFundingAnnualRate.compareTo(BigDecimal.ZERO) <= 0) {
                 ineligibleReason = "error.msg.loan.rediscount.funding.rate.must.be.positive";
                 eligible = false;
+            } else if (currentFundingRate != null && newFundingAnnualRate.compareTo(currentFundingRate) == 0) {
+                ineligibleReason = "error.msg.loan.rediscount.rate.unchanged";
+                eligible = false;
+            } else if (passToClient && loan.isProgressiveSchedule()) {
+                ineligibleReason = "error.msg.loan.rediscount.progressive.rate.change.not.supported";
+                eligible = false;
             } else if (target == null) {
                 ineligibleReason = "error.msg.loan.rediscount.no.eligible.installment.for.rate.change";
                 eligible = false;
             } else if (!passToClient && newFundingAnnualRate.compareTo(currentClientRate) > 0) {
                 ineligibleReason = "error.msg.loan.rediscount.funding.rate.exceeds.client.rate";
                 eligible = false;
-            } else if (passToClient && projectedClientRate.compareTo(BigDecimal.ZERO) <= 0) {
+            } else if (passToClient
+                    && (projectedClientRate.compareTo(BigDecimal.ZERO) <= 0 || newFundingAnnualRate.compareTo(projectedClientRate) > 0)) {
                 ineligibleReason = "error.msg.loan.rediscount.invalid.client.rate";
                 eligible = false;
             }
