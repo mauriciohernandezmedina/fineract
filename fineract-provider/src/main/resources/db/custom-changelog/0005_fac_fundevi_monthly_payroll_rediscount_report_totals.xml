@@ -1,0 +1,324 @@
+<?xml version="1.1" encoding="UTF-8" standalone="no"?>
+<!--
+
+    Licensed to the Apache Software Foundation (ASF) under one
+    or more contributor license agreements. See the NOTICE file
+    distributed with this work for additional information
+    regarding copyright ownership. The ASF licenses this file
+    to you under the Apache License, Version 2.0 (the
+    "License"); you may not use this file except in compliance
+    with the License. You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing,
+    software distributed under the License is distributed on an
+    "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+    KIND, either express or implied. See the License for the
+    specific language governing permissions and limitations
+    under the License.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.6.xsd">
+
+    <changeSet id="fac-fundevi-monthly-payroll-rediscount-report-totals-0005" author="fac-fundevi" context="postgresql">
+        <sql splitStatements="false"><![CDATA[
+            UPDATE stretchy_report
+            SET report_sql = $$WITH base_rows AS (
+    SELECT
+        COALESCE(cv.code_value, 'Sin clasificar')::TEXT AS tipo_cliente,
+        UPPER(TRIM(COALESCE(cv.code_value, ''))) AS tipo_cliente_norm,
+        ounder.name::TEXT AS oficina,
+        c.account_no::TEXT AS no_cliente,
+        COALESCE(c.external_id, '')::TEXT AS identidad,
+        c.display_name::TEXT AS nombre_cliente,
+        l.account_no::TEXT AS no_prestamo,
+        pl.name::TEXT AS producto,
+        COALESCE(l.is_rediscounted, FALSE) AS is_rediscounted,
+        CASE WHEN l.is_rediscounted = TRUE THEN 'Redesc.' ELSE 'Propio' END AS tipo_cartera,
+        COALESCE(f.name, 'Recursos Propios')::TEXT AS fondo_redescuento,
+        ROUND(COALESCE(rh.client_annual_rate, l.annual_nominal_interest_rate, 0), 2) AS tasa_cliente_pct,
+        ROUND(
+            CASE
+                WHEN l.is_rediscounted = TRUE THEN COALESCE(ri.funding_annual_rate, rh.funding_annual_rate, l.rediscount_funding_rate, 0)
+                ELSE 0
+            END,
+            2
+        ) AS tasa_fondo_pct,
+        lrs.installment::INTEGER AS no_cuota,
+        lrs.duedate AS fecha_cuota,
+        CASE
+            WHEN lrs.completed_derived = TRUE THEN 'Pagada'
+            WHEN lrs.duedate < CURRENT_DATE THEN 'Vencida'
+            ELSE 'Pendiente'
+        END AS estado_cuota,
+        ROUND(COALESCE(l.principal_outstanding_derived, 0), 2) AS saldo_capital_prestamo,
+        ROUND(
+            GREATEST(
+                COALESCE(lrs.principal_amount, 0)
+                - COALESCE(lrs.principal_completed_derived, 0)
+                - COALESCE(lrs.principal_writtenoff_derived, 0),
+                0
+            ),
+            2
+        ) AS capital_cuota,
+        ROUND(
+            GREATEST(
+                COALESCE(lrs.interest_amount, 0)
+                - COALESCE(lrs.interest_completed_derived, 0)
+                - COALESCE(lrs.interest_waived_derived, 0)
+                - COALESCE(lrs.interest_writtenoff_derived, 0),
+                0
+            ),
+            2
+        ) AS interes_cuota,
+        ROUND(
+            GREATEST(
+                COALESCE(lrs.fee_charges_amount, 0)
+                - COALESCE(lrs.fee_charges_completed_derived, 0)
+                - COALESCE(lrs.fee_charges_waived_derived, 0)
+                - COALESCE(lrs.fee_charges_writtenoff_derived, 0),
+                0
+            ),
+            2
+        ) AS cargos_cuota,
+        ROUND(
+            GREATEST(
+                COALESCE(lrs.penalty_charges_amount, 0)
+                - COALESCE(lrs.penalty_charges_completed_derived, 0)
+                - COALESCE(lrs.penalty_charges_waived_derived, 0)
+                - COALESCE(lrs.penalty_charges_writtenoff_derived, 0),
+                0
+            ),
+            2
+        ) AS mora_cuota,
+        ROUND(COALESCE(prev_arrears.mora_anterior, 0), 2) AS mora_acumulada_anterior,
+        ROUND(
+            CASE
+                WHEN l.is_rediscounted = TRUE AND ri.id IS NOT NULL THEN
+                    GREATEST(COALESCE(ri.principal_amount, 0) - COALESCE(ri.principal_completed_derived, 0), 0)
+                ELSE 0
+            END,
+            2
+        ) AS capital_fondo,
+        ROUND(
+            CASE
+                WHEN l.is_rediscounted = TRUE AND ri.id IS NOT NULL THEN
+                    GREATEST(COALESCE(ri.interest_charged, 0) - COALESCE(ri.interest_completed_derived, 0), 0)
+                ELSE 0
+            END,
+            2
+        ) AS interes_fondo,
+        CASE
+            WHEN COALESCE(l.is_rediscounted, FALSE) = FALSE THEN 'N/A'
+            WHEN ri.id IS NULL THEN 'Sin Obligación'
+            WHEN ri.obligations_met = TRUE THEN 'Remesado'
+            ELSE 'Pendiente'
+        END AS estado_pago_fondo
+    FROM m_office o
+    INNER JOIN m_office ounder
+        ON ounder.hierarchy LIKE CONCAT(o.hierarchy, '%')
+       AND ounder.hierarchy LIKE CONCAT('${currentUserHierarchy}', '%')
+    INNER JOIN m_client c ON c.office_id = ounder.id
+    LEFT JOIN m_code_value cv ON cv.id = c.client_type_cv_id
+    INNER JOIN m_loan l ON l.client_id = c.id
+    INNER JOIN m_product_loan pl ON pl.id = l.product_id
+    LEFT JOIN m_fund f ON f.id = l.fund_id
+    INNER JOIN m_loan_repayment_schedule lrs ON lrs.loan_id = l.id
+    LEFT JOIN m_loan_rediscount_obligation ro ON ro.loan_id = l.id
+    LEFT JOIN LATERAL (
+        SELECT rinst.*
+        FROM m_loan_rediscount_installment rinst
+        WHERE rinst.obligation_id = ro.id
+          AND (rinst.due_date = lrs.duedate OR rinst.installment_number = lrs.installment)
+        ORDER BY (rinst.due_date = lrs.duedate) DESC, rinst.installment_number ASC
+        LIMIT 1
+    ) ri ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT rhist.client_annual_rate, rhist.funding_annual_rate
+        FROM m_loan_rediscount_rate_history rhist
+        WHERE rhist.loan_id = l.id
+          AND rhist.effective_from_date <= COALESCE(lrs.fromdate, lrs.duedate)
+        ORDER BY rhist.effective_from_date DESC, rhist.id DESC
+        LIMIT 1
+    ) rh ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT SUM(
+            GREATEST(COALESCE(prev.principal_amount, 0) - COALESCE(prev.principal_completed_derived, 0) - COALESCE(prev.principal_writtenoff_derived, 0), 0)
+            + GREATEST(COALESCE(prev.interest_amount, 0) - COALESCE(prev.interest_completed_derived, 0) - COALESCE(prev.interest_waived_derived, 0) - COALESCE(prev.interest_writtenoff_derived, 0), 0)
+            + GREATEST(COALESCE(prev.fee_charges_amount, 0) - COALESCE(prev.fee_charges_completed_derived, 0) - COALESCE(prev.fee_charges_waived_derived, 0) - COALESCE(prev.fee_charges_writtenoff_derived, 0), 0)
+            + GREATEST(COALESCE(prev.penalty_charges_amount, 0) - COALESCE(prev.penalty_charges_completed_derived, 0) - COALESCE(prev.penalty_charges_waived_derived, 0) - COALESCE(prev.penalty_charges_writtenoff_derived, 0), 0)
+        ) AS mora_anterior
+        FROM m_loan_repayment_schedule prev
+        WHERE prev.loan_id = l.id
+          AND prev.is_down_payment = FALSE
+          AND prev.completed_derived = FALSE
+          AND prev.duedate < ${startDate}
+    ) prev_arrears ON TRUE
+    WHERE o.id = ${officeId}
+      AND l.loan_status_id = 300
+      AND lrs.is_down_payment = FALSE
+      AND lrs.duedate BETWEEN ${startDate} AND ${endDate}
+      AND (${clientTypeId} = -1 OR COALESCE(c.client_type_cv_id, -10) = ${clientTypeId})
+      AND (
+          ${portfolioType} = '-1'
+          OR (${portfolioType} = 'REDISCOUNTED' AND l.is_rediscounted = TRUE)
+          OR (${portfolioType} = 'OWN' AND COALESCE(l.is_rediscounted, FALSE) = FALSE)
+      )
+),
+final_rows AS (
+    SELECT
+        0 AS sort_block,
+        CASE
+            WHEN tipo_cliente_norm = 'EMPLEADO' THEN 1
+            WHEN tipo_cliente_norm IN ('EX-EMPLEADO', 'EX EMPLEADO', 'EXEMPLEADO') THEN 2
+            ELSE 3
+        END AS sort_group,
+        tipo_cliente,
+        oficina,
+        no_cliente,
+        identidad,
+        nombre_cliente,
+        no_prestamo,
+        producto,
+        tipo_cartera,
+        fondo_redescuento,
+        tasa_cliente_pct,
+        tasa_fondo_pct,
+        no_cuota,
+        fecha_cuota,
+        estado_cuota,
+        saldo_capital_prestamo,
+        capital_cuota,
+        interes_cuota,
+        cargos_cuota,
+        mora_cuota,
+        (capital_cuota + interes_cuota + cargos_cuota + mora_cuota) AS total_cuota_mes,
+        mora_acumulada_anterior,
+        CASE
+            WHEN tipo_cliente_norm = 'EMPLEADO' THEN (capital_cuota + interes_cuota + cargos_cuota + mora_cuota)
+            ELSE 0.00
+        END AS deduccion_planilla,
+        CASE
+            WHEN tipo_cliente_norm IN ('EX-EMPLEADO', 'EX EMPLEADO', 'EXEMPLEADO') THEN (capital_cuota + interes_cuota + cargos_cuota + mora_cuota)
+            ELSE 0.00
+        END AS deposito_ex_empleado,
+        capital_fondo,
+        interes_fondo,
+        (capital_fondo + interes_fondo) AS total_pagar_fondo,
+        CASE
+            WHEN is_rediscounted = TRUE THEN (interes_cuota - interes_fondo)
+            ELSE 0.00
+        END AS margen_intermediacion,
+        CASE
+            WHEN is_rediscounted = TRUE THEN ((capital_cuota + interes_cuota) - (capital_fondo + interes_fondo))
+            ELSE 0.00
+        END AS excedente_neto_cuota,
+        estado_pago_fondo
+    FROM base_rows
+    UNION ALL
+    SELECT
+        1 AS sort_block,
+        99 AS sort_group,
+        'TOTAL GENERAL'::TEXT AS tipo_cliente,
+        ''::TEXT AS oficina,
+        ''::TEXT AS no_cliente,
+        ''::TEXT AS identidad,
+        ('TOTALES (' || COUNT(*)::TEXT || ' cuotas)')::TEXT AS nombre_cliente,
+        ''::TEXT AS no_prestamo,
+        ''::TEXT AS producto,
+        ''::TEXT AS tipo_cartera,
+        ''::TEXT AS fondo_redescuento,
+        NULL::NUMERIC AS tasa_cliente_pct,
+        NULL::NUMERIC AS tasa_fondo_pct,
+        NULL::INTEGER AS no_cuota,
+        NULL::DATE AS fecha_cuota,
+        ''::TEXT AS estado_cuota,
+        COALESCE(SUM(saldo_capital_prestamo), 0.00) AS saldo_capital_prestamo,
+        COALESCE(SUM(capital_cuota), 0.00) AS capital_cuota,
+        COALESCE(SUM(interes_cuota), 0.00) AS interes_cuota,
+        COALESCE(SUM(cargos_cuota), 0.00) AS cargos_cuota,
+        COALESCE(SUM(mora_cuota), 0.00) AS mora_cuota,
+        COALESCE(SUM(capital_cuota + interes_cuota + cargos_cuota + mora_cuota), 0.00) AS total_cuota_mes,
+        COALESCE(SUM(mora_acumulada_anterior), 0.00) AS mora_acumulada_anterior,
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN tipo_cliente_norm = 'EMPLEADO' THEN (capital_cuota + interes_cuota + cargos_cuota + mora_cuota)
+                    ELSE 0.00
+                END
+            ),
+            0.00
+        ) AS deduccion_planilla,
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN tipo_cliente_norm IN ('EX-EMPLEADO', 'EX EMPLEADO', 'EXEMPLEADO') THEN (capital_cuota + interes_cuota + cargos_cuota + mora_cuota)
+                    ELSE 0.00
+                END
+            ),
+            0.00
+        ) AS deposito_ex_empleado,
+        COALESCE(SUM(capital_fondo), 0.00) AS capital_fondo,
+        COALESCE(SUM(interes_fondo), 0.00) AS interes_fondo,
+        COALESCE(SUM(capital_fondo + interes_fondo), 0.00) AS total_pagar_fondo,
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN is_rediscounted = TRUE THEN (interes_cuota - interes_fondo)
+                    ELSE 0.00
+                END
+            ),
+            0.00
+        ) AS margen_intermediacion,
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN is_rediscounted = TRUE THEN ((capital_cuota + interes_cuota) - (capital_fondo + interes_fondo))
+                    ELSE 0.00
+                END
+            ),
+            0.00
+        ) AS excedente_neto_cuota,
+        ''::TEXT AS estado_pago_fondo
+    FROM base_rows
+    HAVING COUNT(*) > 0
+)
+SELECT
+    tipo_cliente AS "Tipo Cliente",
+    oficina AS "Oficina",
+    no_cliente AS "No. Cliente",
+    identidad AS "Identidad",
+    nombre_cliente AS "Nombre Cliente",
+    no_prestamo AS "No. Préstamo",
+    producto AS "Producto",
+    tipo_cartera AS "Tipo Cartera",
+    fondo_redescuento AS "Fondo Redescuento",
+    tasa_cliente_pct AS "Tasa Cliente (%)",
+    tasa_fondo_pct AS "Tasa Fondo (%)",
+    no_cuota AS "No. Cuota",
+    fecha_cuota AS "Fecha Cuota",
+    estado_cuota AS "Estado Cuota",
+    saldo_capital_prestamo AS "Saldo Capital Préstamo",
+    capital_cuota AS "Capital Cuota",
+    interes_cuota AS "Interés Cuota",
+    cargos_cuota AS "Cargos Cuota",
+    mora_cuota AS "Mora Cuota",
+    total_cuota_mes AS "Total Cuota Mes",
+    mora_acumulada_anterior AS "Mora Acumulada Anterior",
+    deduccion_planilla AS "Deducción Planilla (Empleado)",
+    deposito_ex_empleado AS "Depósito (Ex-Empleado)",
+    capital_fondo AS "Capital Fondo",
+    interes_fondo AS "Interés Fondo",
+    total_pagar_fondo AS "Total a Pagar al Fondo",
+    margen_intermediacion AS "Margen Intermediación (Int.)",
+    excedente_neto_cuota AS "Excedente Neto Cuota (Cliente - Fondo)",
+    estado_pago_fondo AS "Estado Pago al Fondo"
+FROM final_rows
+ORDER BY sort_block, sort_group, tipo_cliente, oficina, nombre_cliente, no_prestamo, fecha_cuota$$
+            WHERE report_name = 'Monthly Payroll and Rediscount Billing';
+        ]]></sql>
+    </changeSet>
+</databaseChangeLog>

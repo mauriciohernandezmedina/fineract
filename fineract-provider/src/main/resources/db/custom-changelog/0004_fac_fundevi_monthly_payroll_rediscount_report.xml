@@ -1,0 +1,363 @@
+<?xml version="1.1" encoding="UTF-8" standalone="no"?>
+<!--
+
+    Licensed to the Apache Software Foundation (ASF) under one
+    or more contributor license agreements. See the NOTICE file
+    distributed with this work for additional information
+    regarding copyright ownership. The ASF licenses this file
+    to you under the Apache License, Version 2.0 (the
+    "License"); you may not use this file except in compliance
+    with the License. You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing,
+    software distributed under the License is distributed on an
+    "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+    KIND, either express or implied. See the License for the
+    specific language governing permissions and limitations
+    under the License.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.6.xsd">
+
+    <changeSet id="fac-fundevi-monthly-payroll-rediscount-report-0004" author="fac-fundevi" context="postgresql">
+        <sql splitStatements="false"><![CDATA[
+            -- 1. Register dropdown parameters for Client Type and Portfolio Type
+            INSERT INTO stretchy_parameter (
+                parameter_name,
+                parameter_variable,
+                parameter_label,
+                "parameter_displayType",
+                "parameter_FormatType",
+                parameter_default,
+                "selectAll",
+                parameter_sql
+            )
+            SELECT
+                'clientTypeIdSelectAll',
+                'clientTypeId',
+                'Client Type',
+                'select',
+                'number',
+                '0',
+                'Y',
+                $$SELECT cv.id, cv.code_value AS name
+FROM m_code_value cv
+INNER JOIN m_code c ON c.id = cv.code_id
+WHERE c.code_name = 'ClientType'
+  AND cv.is_active = TRUE
+UNION ALL
+SELECT -10 AS id, 'Sin clasificar' AS name
+ORDER BY 2$$
+            WHERE NOT EXISTS (
+                SELECT 1 FROM stretchy_parameter WHERE parameter_name = 'clientTypeIdSelectAll'
+            );
+
+            INSERT INTO stretchy_parameter (
+                parameter_name,
+                parameter_variable,
+                parameter_label,
+                "parameter_displayType",
+                "parameter_FormatType",
+                parameter_default,
+                "selectAll",
+                parameter_sql
+            )
+            SELECT
+                'portfolioTypeSelectAll',
+                'portfolioType',
+                'Portfolio Type',
+                'select',
+                'string',
+                '-1',
+                'Y',
+                $$SELECT 'REDISCOUNTED' AS id, 'Créditos Redesc.' AS name
+UNION ALL
+SELECT 'OWN' AS id, 'Créditos Propios' AS name
+ORDER BY 2$$
+            WHERE NOT EXISTS (
+                SELECT 1 FROM stretchy_parameter WHERE parameter_name = 'portfolioTypeSelectAll'
+            );
+
+            -- 2. Register Monthly Payroll and Rediscount Billing Table report
+            INSERT INTO stretchy_report (
+                report_name,
+                report_type,
+                report_category,
+                report_sql,
+                description,
+                core_report,
+                use_report,
+                self_service_user_report
+            )
+            SELECT
+                'Monthly Payroll and Rediscount Billing',
+                'Table',
+                'Loan',
+                $$WITH base_rows AS (
+    SELECT
+        COALESCE(cv.code_value, 'Sin clasificar') AS tipo_cliente,
+        UPPER(TRIM(COALESCE(cv.code_value, ''))) AS tipo_cliente_norm,
+        ounder.name AS oficina,
+        c.account_no AS no_cliente,
+        COALESCE(c.external_id, '') AS identidad,
+        c.display_name AS nombre_cliente,
+        l.account_no AS no_prestamo,
+        pl.name AS producto,
+        COALESCE(l.is_rediscounted, FALSE) AS is_rediscounted,
+        CASE WHEN l.is_rediscounted = TRUE THEN 'Redesc.' ELSE 'Propio' END AS tipo_cartera,
+        COALESCE(f.name, 'Recursos Propios') AS fondo_redescuento,
+        ROUND(COALESCE(rh.client_annual_rate, l.annual_nominal_interest_rate, 0), 2) AS tasa_cliente_pct,
+        ROUND(
+            CASE
+                WHEN l.is_rediscounted = TRUE THEN COALESCE(ri.funding_annual_rate, rh.funding_annual_rate, l.rediscount_funding_rate, 0)
+                ELSE 0
+            END,
+            2
+        ) AS tasa_fondo_pct,
+        lrs.installment AS no_cuota,
+        lrs.duedate AS fecha_cuota,
+        CASE
+            WHEN lrs.completed_derived = TRUE THEN 'Pagada'
+            WHEN lrs.duedate < CURRENT_DATE THEN 'Vencida'
+            ELSE 'Pendiente'
+        END AS estado_cuota,
+        ROUND(COALESCE(l.principal_outstanding_derived, 0), 2) AS saldo_capital_prestamo,
+        ROUND(
+            GREATEST(
+                COALESCE(lrs.principal_amount, 0)
+                - COALESCE(lrs.principal_completed_derived, 0)
+                - COALESCE(lrs.principal_writtenoff_derived, 0),
+                0
+            ),
+            2
+        ) AS capital_cuota,
+        ROUND(
+            GREATEST(
+                COALESCE(lrs.interest_amount, 0)
+                - COALESCE(lrs.interest_completed_derived, 0)
+                - COALESCE(lrs.interest_waived_derived, 0)
+                - COALESCE(lrs.interest_writtenoff_derived, 0),
+                0
+            ),
+            2
+        ) AS interes_cuota,
+        ROUND(
+            GREATEST(
+                COALESCE(lrs.fee_charges_amount, 0)
+                - COALESCE(lrs.fee_charges_completed_derived, 0)
+                - COALESCE(lrs.fee_charges_waived_derived, 0)
+                - COALESCE(lrs.fee_charges_writtenoff_derived, 0),
+                0
+            ),
+            2
+        ) AS cargos_cuota,
+        ROUND(
+            GREATEST(
+                COALESCE(lrs.penalty_charges_amount, 0)
+                - COALESCE(lrs.penalty_charges_completed_derived, 0)
+                - COALESCE(lrs.penalty_charges_waived_derived, 0)
+                - COALESCE(lrs.penalty_charges_writtenoff_derived, 0),
+                0
+            ),
+            2
+        ) AS mora_cuota,
+        ROUND(COALESCE(prev_arrears.mora_anterior, 0), 2) AS mora_acumulada_anterior,
+        ROUND(
+            CASE
+                WHEN l.is_rediscounted = TRUE AND ri.id IS NOT NULL THEN
+                    GREATEST(COALESCE(ri.principal_amount, 0) - COALESCE(ri.principal_completed_derived, 0), 0)
+                ELSE 0
+            END,
+            2
+        ) AS capital_fondo,
+        ROUND(
+            CASE
+                WHEN l.is_rediscounted = TRUE AND ri.id IS NOT NULL THEN
+                    GREATEST(COALESCE(ri.interest_charged, 0) - COALESCE(ri.interest_completed_derived, 0), 0)
+                ELSE 0
+            END,
+            2
+        ) AS interes_fondo,
+        CASE
+            WHEN COALESCE(l.is_rediscounted, FALSE) = FALSE THEN 'N/A'
+            WHEN ri.id IS NULL THEN 'Sin Obligación'
+            WHEN ri.obligations_met = TRUE THEN 'Remesado'
+            ELSE 'Pendiente'
+        END AS estado_pago_fondo
+    FROM m_office o
+    INNER JOIN m_office ounder
+        ON ounder.hierarchy LIKE CONCAT(o.hierarchy, '%')
+       AND ounder.hierarchy LIKE CONCAT('${currentUserHierarchy}', '%')
+    INNER JOIN m_client c ON c.office_id = ounder.id
+    LEFT JOIN m_code_value cv ON cv.id = c.client_type_cv_id
+    INNER JOIN m_loan l ON l.client_id = c.id
+    INNER JOIN m_product_loan pl ON pl.id = l.product_id
+    LEFT JOIN m_fund f ON f.id = l.fund_id
+    INNER JOIN m_loan_repayment_schedule lrs ON lrs.loan_id = l.id
+    LEFT JOIN m_loan_rediscount_obligation ro ON ro.loan_id = l.id
+    LEFT JOIN LATERAL (
+        SELECT rinst.*
+        FROM m_loan_rediscount_installment rinst
+        WHERE rinst.obligation_id = ro.id
+          AND (rinst.due_date = lrs.duedate OR rinst.installment_number = lrs.installment)
+        ORDER BY (rinst.due_date = lrs.duedate) DESC, rinst.installment_number ASC
+        LIMIT 1
+    ) ri ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT rhist.client_annual_rate, rhist.funding_annual_rate
+        FROM m_loan_rediscount_rate_history rhist
+        WHERE rhist.loan_id = l.id
+          AND rhist.effective_from_date <= COALESCE(lrs.fromdate, lrs.duedate)
+        ORDER BY rhist.effective_from_date DESC, rhist.id DESC
+        LIMIT 1
+    ) rh ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT SUM(
+            GREATEST(COALESCE(prev.principal_amount, 0) - COALESCE(prev.principal_completed_derived, 0) - COALESCE(prev.principal_writtenoff_derived, 0), 0)
+            + GREATEST(COALESCE(prev.interest_amount, 0) - COALESCE(prev.interest_completed_derived, 0) - COALESCE(prev.interest_waived_derived, 0) - COALESCE(prev.interest_writtenoff_derived, 0), 0)
+            + GREATEST(COALESCE(prev.fee_charges_amount, 0) - COALESCE(prev.fee_charges_completed_derived, 0) - COALESCE(prev.fee_charges_waived_derived, 0) - COALESCE(prev.fee_charges_writtenoff_derived, 0), 0)
+            + GREATEST(COALESCE(prev.penalty_charges_amount, 0) - COALESCE(prev.penalty_charges_completed_derived, 0) - COALESCE(prev.penalty_charges_waived_derived, 0) - COALESCE(prev.penalty_charges_writtenoff_derived, 0), 0)
+        ) AS mora_anterior
+        FROM m_loan_repayment_schedule prev
+        WHERE prev.loan_id = l.id
+          AND prev.is_down_payment = FALSE
+          AND prev.completed_derived = FALSE
+          AND prev.duedate < ${startDate}
+    ) prev_arrears ON TRUE
+    WHERE o.id = ${officeId}
+      AND l.loan_status_id = 300
+      AND lrs.is_down_payment = FALSE
+      AND lrs.duedate BETWEEN ${startDate} AND ${endDate}
+      AND (${clientTypeId} = -1 OR COALESCE(c.client_type_cv_id, -10) = ${clientTypeId})
+      AND (
+          ${portfolioType} = '-1'
+          OR (${portfolioType} = 'REDISCOUNTED' AND l.is_rediscounted = TRUE)
+          OR (${portfolioType} = 'OWN' AND COALESCE(l.is_rediscounted, FALSE) = FALSE)
+      )
+)
+SELECT
+    tipo_cliente AS "Tipo Cliente",
+    oficina AS "Oficina",
+    no_cliente AS "No. Cliente",
+    identidad AS "Identidad",
+    nombre_cliente AS "Nombre Cliente",
+    no_prestamo AS "No. Préstamo",
+    producto AS "Producto",
+    tipo_cartera AS "Tipo Cartera",
+    fondo_redescuento AS "Fondo Redescuento",
+    tasa_cliente_pct AS "Tasa Cliente (%)",
+    tasa_fondo_pct AS "Tasa Fondo (%)",
+    no_cuota AS "No. Cuota",
+    fecha_cuota AS "Fecha Cuota",
+    estado_cuota AS "Estado Cuota",
+    saldo_capital_prestamo AS "Saldo Capital Préstamo",
+    capital_cuota AS "Capital Cuota",
+    interes_cuota AS "Interés Cuota",
+    cargos_cuota AS "Cargos Cuota",
+    mora_cuota AS "Mora Cuota",
+    (capital_cuota + interes_cuota + cargos_cuota + mora_cuota) AS "Total Cuota Mes",
+    mora_acumulada_anterior AS "Mora Acumulada Anterior",
+    CASE
+        WHEN tipo_cliente_norm = 'EMPLEADO' THEN (capital_cuota + interes_cuota + cargos_cuota + mora_cuota)
+        ELSE 0.00
+    END AS "Deducción Planilla (Empleado)",
+    CASE
+        WHEN tipo_cliente_norm IN ('EX-EMPLEADO', 'EX EMPLEADO', 'EXEMPLEADO') THEN (capital_cuota + interes_cuota + cargos_cuota + mora_cuota)
+        ELSE 0.00
+    END AS "Depósito (Ex-Empleado)",
+    capital_fondo AS "Capital Fondo",
+    interes_fondo AS "Interés Fondo",
+    (capital_fondo + interes_fondo) AS "Total a Pagar al Fondo",
+    CASE
+        WHEN is_rediscounted = TRUE THEN (interes_cuota - interes_fondo)
+        ELSE 0.00
+    END AS "Margen Intermediación (Int.)",
+    CASE
+        WHEN is_rediscounted = TRUE THEN ((capital_cuota + interes_cuota) - (capital_fondo + interes_fondo))
+        ELSE 0.00
+    END AS "Excedente Neto Cuota (Cliente - Fondo)",
+    estado_pago_fondo AS "Estado Pago al Fondo"
+FROM base_rows
+ORDER BY
+    CASE
+        WHEN tipo_cliente_norm = 'EMPLEADO' THEN 1
+        WHEN tipo_cliente_norm IN ('EX-EMPLEADO', 'EX EMPLEADO', 'EXEMPLEADO') THEN 2
+        ELSE 3
+    END,
+    tipo_cliente,
+    oficina,
+    nombre_cliente,
+    no_prestamo,
+    fecha_cuota$$,
+                'Detalle mensual de cobro, planilla de empleados, depósitos de ex-empleados y remesa al fondo de redescuento',
+                false,
+                true,
+                false
+            WHERE NOT EXISTS (
+                SELECT 1 FROM stretchy_report WHERE report_name = 'Monthly Payroll and Rediscount Billing'
+            );
+
+            -- 3. Link parameters to report in stretchy_report_parameter
+            INSERT INTO stretchy_report_parameter (report_id, parameter_id, report_parameter_name)
+            SELECT sr.id, sp.id, 'startDate'
+            FROM stretchy_report sr, stretchy_parameter sp
+            WHERE sr.report_name = 'Monthly Payroll and Rediscount Billing'
+              AND sp.parameter_name = 'startDateSelect'
+              AND NOT EXISTS (
+                  SELECT 1 FROM stretchy_report_parameter srp
+                  WHERE srp.report_id = sr.id AND srp.report_parameter_name = 'startDate'
+              );
+
+            INSERT INTO stretchy_report_parameter (report_id, parameter_id, report_parameter_name)
+            SELECT sr.id, sp.id, 'endDate'
+            FROM stretchy_report sr, stretchy_parameter sp
+            WHERE sr.report_name = 'Monthly Payroll and Rediscount Billing'
+              AND sp.parameter_name = 'endDateSelect'
+              AND NOT EXISTS (
+                  SELECT 1 FROM stretchy_report_parameter srp
+                  WHERE srp.report_id = sr.id AND srp.report_parameter_name = 'endDate'
+              );
+
+            INSERT INTO stretchy_report_parameter (report_id, parameter_id, report_parameter_name)
+            SELECT sr.id, sp.id, 'officeId'
+            FROM stretchy_report sr, stretchy_parameter sp
+            WHERE sr.report_name = 'Monthly Payroll and Rediscount Billing'
+              AND sp.parameter_name = 'OfficeIdSelectOne'
+              AND NOT EXISTS (
+                  SELECT 1 FROM stretchy_report_parameter srp
+                  WHERE srp.report_id = sr.id AND srp.report_parameter_name = 'officeId'
+              );
+
+            INSERT INTO stretchy_report_parameter (report_id, parameter_id, report_parameter_name)
+            SELECT sr.id, sp.id, 'clientTypeId'
+            FROM stretchy_report sr, stretchy_parameter sp
+            WHERE sr.report_name = 'Monthly Payroll and Rediscount Billing'
+              AND sp.parameter_name = 'clientTypeIdSelectAll'
+              AND NOT EXISTS (
+                  SELECT 1 FROM stretchy_report_parameter srp
+                  WHERE srp.report_id = sr.id AND srp.report_parameter_name = 'clientTypeId'
+              );
+
+            INSERT INTO stretchy_report_parameter (report_id, parameter_id, report_parameter_name)
+            SELECT sr.id, sp.id, 'portfolioType'
+            FROM stretchy_report sr, stretchy_parameter sp
+            WHERE sr.report_name = 'Monthly Payroll and Rediscount Billing'
+              AND sp.parameter_name = 'portfolioTypeSelectAll'
+              AND NOT EXISTS (
+                  SELECT 1 FROM stretchy_report_parameter srp
+                  WHERE srp.report_id = sr.id AND srp.report_parameter_name = 'portfolioType'
+              );
+
+            -- 4. Register report READ permission in m_permission
+            INSERT INTO m_permission (grouping, code, entity_name, action_name, can_maker_checker)
+            SELECT 'report', 'READ_Monthly Payroll and Rediscount Billing', 'Monthly Payroll and Rediscount Billing', 'READ', false
+            WHERE NOT EXISTS (
+                SELECT 1 FROM m_permission WHERE code = 'READ_Monthly Payroll and Rediscount Billing'
+            );
+        ]]></sql>
+    </changeSet>
+</databaseChangeLog>
