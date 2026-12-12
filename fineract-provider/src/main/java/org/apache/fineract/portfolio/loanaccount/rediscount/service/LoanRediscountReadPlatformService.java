@@ -34,4 +34,7 @@ public interface LoanRediscountReadPlatformService {
 
     List<RediscountRateChangePreviewData> previewRateChange(Long fundId, Long productId, LocalDate effectiveFromDate,
             BigDecimal newFundingAnnualRate, boolean passToClient);
+
+    List<RediscountRateChangePreviewData> previewClientRateChange(Long fundId, Long productId, Long clientTypeId,
+            LocalDate effectiveFromDate, BigDecimal newClientAnnualRate);
 }

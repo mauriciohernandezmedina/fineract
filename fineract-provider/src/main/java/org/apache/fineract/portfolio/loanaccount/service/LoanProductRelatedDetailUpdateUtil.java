@@ -212,6 +212,14 @@ public class LoanProductRelatedDetailUpdateUtil {
             loanRepaymentScheduleDetail.setAllowPartialPeriodInterestCalculation(false);
         }
 
+        if (command.isChangeInBooleanParameterNamed(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME,
+                loanRepaymentScheduleDetail.isUseFixed30DayPartialPeriod())) {
+            final boolean newValue = command
+                    .booleanPrimitiveValueOfParameterNamed(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME);
+            actualChanges.put(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME, newValue);
+            loanRepaymentScheduleDetail.setUseFixed30DayPartialPeriod(newValue);
+        }
+
         final String graceOnPrincipalPaymentParamName = "graceOnPrincipalPayment";
         if (command.isChangeInIntegerParameterNamed(graceOnPrincipalPaymentParamName,
                 loanRepaymentScheduleDetail.getGraceOnPrincipalPayment())) {

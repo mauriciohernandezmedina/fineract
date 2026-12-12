@@ -48,6 +48,7 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.MathUtil;
 import org.apache.fineract.portfolio.calendar.service.CalendarUtils;
+import org.apache.fineract.portfolio.common.domain.DaysInMonthType;
 import org.apache.fineract.portfolio.common.domain.DaysInYearType;
 import org.apache.fineract.portfolio.common.domain.PeriodFrequencyType;
 import org.apache.fineract.portfolio.loanaccount.api.LoanApiConstants;
@@ -133,18 +134,18 @@ public final class LoanProductDataValidator {
             NUMBER_OF_REPAYMENTS, MIN_NUMBER_OF_REPAYMENTS, MAX_NUMBER_OF_REPAYMENTS, REPAYMENT_FREQUENCY_TYPE, INTEREST_RATE_PER_PERIOD,
             MIN_INTEREST_RATE_PER_PERIOD, MAX_INTEREST_RATE_PER_PERIOD, INTEREST_RATE_FREQUENCY_TYPE, AMORTIZATION_TYPE, INTEREST_TYPE,
             INTEREST_CALCULATION_PERIOD_TYPE, LoanProductConstants.ALLOW_PARTIAL_PERIOD_INTEREST_CALCUALTION_PARAM_NAME,
-            IN_ARREARS_TOLERANCE, TRANSACTION_PROCESSING_STRATEGY_CODE, ADVANCED_PAYMENT_ALLOCATIONS, CREDIT_ALLOCATIONS,
-            GRACE_ON_PRINCIPAL_PAYMENT, "recurringMoratoriumOnPrincipalPeriods", GRACE_ON_INTEREST_PAYMENT, GRACE_ON_INTEREST_CHARGED,
-            "charges", ACCOUNTING_RULE, INCLUDE_IN_BORROWER_CYCLE, "startDate", "closeDate", "externalId",
-            IS_LINKED_TO_FLOATING_INTEREST_RATES, FLOATING_RATES_ID, INTEREST_RATE_DIFFERENTIAL, MIN_DIFFERENTIAL_LENDING_RATE,
-            DEFAULT_DIFFERENTIAL_LENDING_RATE, MAX_DIFFERENTIAL_LENDING_RATE, IS_FLOATING_INTEREST_RATE_CALCULATION_ALLOWED,
-            "syncExpectedWithDisbursementDate", LoanProductAccountingParams.FEES_RECEIVABLE.getValue(),
-            LoanProductAccountingParams.FUND_SOURCE.getValue(), LoanProductAccountingParams.INCOME_FROM_FEES.getValue(),
-            LoanProductAccountingParams.INCOME_FROM_PENALTIES.getValue(), LoanProductAccountingParams.INTEREST_ON_LOANS.getValue(),
-            LoanProductAccountingParams.INTEREST_RECEIVABLE.getValue(), LoanProductAccountingParams.LOAN_PORTFOLIO.getValue(),
-            LoanProductAccountingParams.OVERPAYMENT.getValue(), LoanProductAccountingParams.TRANSFERS_SUSPENSE.getValue(),
-            LoanProductAccountingParams.LOSSES_WRITTEN_OFF.getValue(), LoanProductAccountingParams.GOODWILL_CREDIT.getValue(),
-            LoanProductAccountingParams.PENALTIES_RECEIVABLE.getValue(),
+            LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME, IN_ARREARS_TOLERANCE, TRANSACTION_PROCESSING_STRATEGY_CODE,
+            ADVANCED_PAYMENT_ALLOCATIONS, CREDIT_ALLOCATIONS, GRACE_ON_PRINCIPAL_PAYMENT, "recurringMoratoriumOnPrincipalPeriods",
+            GRACE_ON_INTEREST_PAYMENT, GRACE_ON_INTEREST_CHARGED, "charges", ACCOUNTING_RULE, INCLUDE_IN_BORROWER_CYCLE, "startDate",
+            "closeDate", "externalId", IS_LINKED_TO_FLOATING_INTEREST_RATES, FLOATING_RATES_ID, INTEREST_RATE_DIFFERENTIAL,
+            MIN_DIFFERENTIAL_LENDING_RATE, DEFAULT_DIFFERENTIAL_LENDING_RATE, MAX_DIFFERENTIAL_LENDING_RATE,
+            IS_FLOATING_INTEREST_RATE_CALCULATION_ALLOWED, "syncExpectedWithDisbursementDate",
+            LoanProductAccountingParams.FEES_RECEIVABLE.getValue(), LoanProductAccountingParams.FUND_SOURCE.getValue(),
+            LoanProductAccountingParams.INCOME_FROM_FEES.getValue(), LoanProductAccountingParams.INCOME_FROM_PENALTIES.getValue(),
+            LoanProductAccountingParams.INTEREST_ON_LOANS.getValue(), LoanProductAccountingParams.INTEREST_RECEIVABLE.getValue(),
+            LoanProductAccountingParams.LOAN_PORTFOLIO.getValue(), LoanProductAccountingParams.OVERPAYMENT.getValue(),
+            LoanProductAccountingParams.TRANSFERS_SUSPENSE.getValue(), LoanProductAccountingParams.LOSSES_WRITTEN_OFF.getValue(),
+            LoanProductAccountingParams.GOODWILL_CREDIT.getValue(), LoanProductAccountingParams.PENALTIES_RECEIVABLE.getValue(),
             LoanProductAccountingParams.PAYMENT_CHANNEL_FUND_SOURCE_MAPPING.getValue(),
             LoanProductAccountingParams.FEE_INCOME_ACCOUNT_MAPPING.getValue(), LoanProductAccountingParams.INCOME_FROM_RECOVERY.getValue(),
             LoanProductAccountingParams.PENALTY_INCOME_ACCOUNT_MAPPING.getValue(),
@@ -817,6 +818,7 @@ public final class LoanProductDataValidator {
         validateVariableInstallmentSettings(baseDataValidator, element);
 
         validatePartialPeriodSupport(interestCalculationPeriodType, baseDataValidator, element, null);
+        validateFixed30DayPartialPeriodSupport(baseDataValidator, element, null);
 
         if (this.fromApiJsonHelper.parameterExists(LoanProductConstants.CAN_USE_FOR_TOPUP, element)) {
             final Boolean canUseForTopup = this.fromApiJsonHelper.extractBooleanNamed(LoanProductConstants.CAN_USE_FOR_TOPUP, element);
@@ -1958,6 +1960,7 @@ public final class LoanProductDataValidator {
         validateVariableInstallmentSettings(baseDataValidator, element);
 
         validatePartialPeriodSupport(interestCalculationPeriodType, baseDataValidator, element, loanProduct);
+        validateFixed30DayPartialPeriodSupport(baseDataValidator, element, loanProduct);
 
         if (this.fromApiJsonHelper.parameterExists(LoanProductConstants.CAN_USE_FOR_TOPUP, element)) {
             final Boolean canUseForTopup = this.fromApiJsonHelper.extractBooleanNamed(LoanProductConstants.CAN_USE_FOR_TOPUP, element);
@@ -2694,6 +2697,78 @@ public final class LoanProductDataValidator {
                     .failWithCode("must.be.greater.than.sum.of.min.funds");
         }
 
+    }
+
+    private void validateFixed30DayPartialPeriodSupport(final DataValidatorBuilder baseDataValidator, final JsonElement element,
+            final LoanProduct loanProduct) {
+        boolean effectiveUseFixed30DayPartialPeriod = loanProduct != null
+                && loanProduct.getLoanProductRelatedDetail().isUseFixed30DayPartialPeriod();
+        if (this.fromApiJsonHelper.parameterExists(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME, element)) {
+            final Boolean useFixed30DayPartialPeriod = this.fromApiJsonHelper
+                    .extractBooleanNamed(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME, element);
+            baseDataValidator.reset().parameter(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME)
+                    .value(useFixed30DayPartialPeriod).notNull().isOneOfTheseValues(true, false);
+            effectiveUseFixed30DayPartialPeriod = Boolean.TRUE.equals(useFixed30DayPartialPeriod);
+        }
+
+        if (!effectiveUseFixed30DayPartialPeriod) {
+            return;
+        }
+
+        final Integer effectiveRepaymentFrequencyType = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(REPAYMENT_FREQUENCY_TYPE, element))
+                        ? this.fromApiJsonHelper.extractIntegerNamed(REPAYMENT_FREQUENCY_TYPE, element, Locale.getDefault())
+                        : loanProduct.getLoanProductRelatedDetail().getRepaymentPeriodFrequencyType().getValue();
+        if (effectiveRepaymentFrequencyType == null || !PeriodFrequencyType.fromInt(effectiveRepaymentFrequencyType).isMonthly()) {
+            baseDataValidator.reset().parameter(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME)
+                    .failWithCode("requires.monthly.repayment.frequency");
+        }
+
+        final Integer effectiveDaysInMonthType = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(LoanProductConstants.DAYS_IN_MONTH_TYPE_PARAMETER_NAME, element))
+                        ? this.fromApiJsonHelper.extractIntegerNamed(LoanProductConstants.DAYS_IN_MONTH_TYPE_PARAMETER_NAME, element,
+                                Locale.getDefault())
+                        : loanProduct.getLoanProductRelatedDetail().getDaysInMonthType();
+        if (effectiveDaysInMonthType == null || !DaysInMonthType.DAYS_30.getValue().equals(effectiveDaysInMonthType)) {
+            baseDataValidator.reset().parameter(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME)
+                    .failWithCode("requires.30.days.in.month");
+        }
+
+        final Integer effectiveDaysInYearType = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(LoanProductConstants.DAYS_IN_YEAR_TYPE_PARAMETER_NAME, element))
+                        ? this.fromApiJsonHelper.extractIntegerNamed(LoanProductConstants.DAYS_IN_YEAR_TYPE_PARAMETER_NAME, element,
+                                Locale.getDefault())
+                        : loanProduct.getLoanProductRelatedDetail().getDaysInYearType();
+        if (effectiveDaysInYearType == null || !DaysInYearType.DAYS_360.getValue().equals(effectiveDaysInYearType)) {
+            baseDataValidator.reset().parameter(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME)
+                    .failWithCode("requires.360.days.in.year");
+        }
+
+        final Integer effectiveInterestCalculationPeriodType = (loanProduct == null
+                || this.fromApiJsonHelper.parameterExists(INTEREST_CALCULATION_PERIOD_TYPE, element))
+                        ? this.fromApiJsonHelper.extractIntegerNamed(INTEREST_CALCULATION_PERIOD_TYPE, element, Locale.getDefault())
+                        : loanProduct.getLoanProductRelatedDetail().getInterestCalculationPeriodMethod().getValue();
+        final InterestCalculationPeriodMethod effectiveInterestCalculationMethod = effectiveInterestCalculationPeriodType != null
+                ? InterestCalculationPeriodMethod.fromInt(effectiveInterestCalculationPeriodType)
+                : InterestCalculationPeriodMethod.INVALID;
+
+        final boolean effectiveAllowPartialPeriod;
+        if (this.fromApiJsonHelper.parameterExists(LoanProductConstants.ALLOW_PARTIAL_PERIOD_INTEREST_CALCUALTION_PARAM_NAME, element)) {
+            effectiveAllowPartialPeriod = Boolean.TRUE.equals(this.fromApiJsonHelper
+                    .extractBooleanNamed(LoanProductConstants.ALLOW_PARTIAL_PERIOD_INTEREST_CALCUALTION_PARAM_NAME, element));
+        } else if (loanProduct != null) {
+            effectiveAllowPartialPeriod = loanProduct.getLoanProductRelatedDetail().isAllowPartialPeriodInterestCalculation();
+        } else {
+            effectiveAllowPartialPeriod = false;
+        }
+
+        if (effectiveInterestCalculationMethod.isSameAsRepaymentPeriod() && !effectiveAllowPartialPeriod) {
+            baseDataValidator.reset().parameter(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME)
+                    .failWithCode("requires.partial.period.interest.calculation");
+        } else if (!effectiveInterestCalculationMethod.isDaily() && !effectiveInterestCalculationMethod.isSameAsRepaymentPeriod()) {
+            baseDataValidator.reset().parameter(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME)
+                    .failWithCode("not.supported.for.selected.interest.calculation.type");
+        }
     }
 
     private void validatePartialPeriodSupport(final Integer interestCalculationPeriodType, final DataValidatorBuilder baseDataValidator,

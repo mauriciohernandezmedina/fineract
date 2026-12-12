@@ -44,6 +44,7 @@ import org.apache.fineract.infrastructure.core.service.MathUtil;
 import org.apache.fineract.portfolio.loanaccount.domain.Loan;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanCharge;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepaymentScheduleInstallment;
+import org.apache.fineract.portfolio.loanaccount.domain.LoanRescheduleRequestToTermVariationMapping;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleType;
 import org.apache.fineract.portfolio.loanaccount.rescheduleloan.RescheduleLoansApiConstants;
 import org.apache.fineract.portfolio.loanaccount.rescheduleloan.domain.LoanRescheduleRequest;
@@ -260,8 +261,13 @@ public class LoanRescheduleRequestDataValidatorImpl implements LoanRescheduleReq
             validateLoanIsActive(loan, dataValidatorBuilder);
             validateSubmittedOnDate(fromJsonHelper, loan, jsonElement, dataValidatorBuilder);
             final LocalDate rescheduleFromDate = validateAndRetrieveRescheduleFromDate(fromJsonHelper, jsonElement, dataValidatorBuilder);
-            validateInterestRate(loan.getLoanRepaymentScheduleDetail().getAnnualNominalInterestRate(), fromJsonHelper, jsonElement,
-                    dataValidatorBuilder);
+            final BigDecimal interestRate = validateInterestRate(loan.getLoanRepaymentScheduleDetail().getAnnualNominalInterestRate(),
+                    fromJsonHelper, jsonElement, dataValidatorBuilder);
+            if (loan.isRediscounted() && interestRate != null) {
+                dataValidatorBuilder.reset().parameter(RescheduleLoansApiConstants.newInterestRateParamName).failWithCode(
+                        "not.supported.for.rediscounted.loan",
+                        "Interest rate change on rediscounted loans must be performed through the Rediscount module");
+            }
             validateGraceOnPrincipal(fromJsonHelper, jsonElement, dataValidatorBuilder);
             validateGraceOnInterest(fromJsonHelper, jsonElement, dataValidatorBuilder);
             validateExtraTerms(fromJsonHelper, jsonElement, dataValidatorBuilder);
@@ -322,6 +328,11 @@ public class LoanRescheduleRequestDataValidatorImpl implements LoanRescheduleReq
             LoanRepaymentScheduleInstallment installment;
 
             validateLoanIsActive(loan, dataValidatorBuilder);
+            if (loan.isRediscounted() && hasInterestRateTermVariation(loanRescheduleRequest)) {
+                dataValidatorBuilder.reset().parameter(RescheduleLoansApiConstants.newInterestRateParamName).failWithCode(
+                        "not.supported.for.rediscounted.loan",
+                        "Interest rate change on rediscounted loans must be performed through the Rediscount module");
+            }
             installment = loan.fetchLoanRepaymentScheduleInstallmentByDueDate(rescheduleFromDate);
 
             validateReschedulingInstallment(dataValidatorBuilder, installment);
@@ -331,6 +342,20 @@ public class LoanRescheduleRequestDataValidatorImpl implements LoanRescheduleReq
                 throw new PlatformApiDataValidationException(dataValidationErrors);
             }
         }
+    }
+
+    private static boolean hasInterestRateTermVariation(final LoanRescheduleRequest loanRescheduleRequest) {
+        if (loanRescheduleRequest.getLoanRescheduleRequestToTermVariationMappings() == null) {
+            return false;
+        }
+        for (final LoanRescheduleRequestToTermVariationMapping mapping : loanRescheduleRequest
+                .getLoanRescheduleRequestToTermVariationMappings()) {
+            if (mapping != null && mapping.getLoanTermVariations() != null
+                    && mapping.getLoanTermVariations().getTermType().isInterestRateFromInstallment()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static void validateRescheduleRequestStatus(LoanRescheduleRequest loanRescheduleRequest,

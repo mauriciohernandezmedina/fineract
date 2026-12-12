@@ -65,6 +65,58 @@ public interface LoanRediscountObligationRepository extends JpaRepository<LoanRe
     List<LoanRediscountObligation> findByStatusesAndFundIdAndProductId(@Param("statuses") Collection<Integer> statuses,
             @Param("fundId") Long fundId, @Param("productId") Long productId);
 
+    @Query("""
+            SELECT o FROM LoanRediscountObligation o
+            JOIN o.loan l
+            JOIN l.client c
+            JOIN c.clientType ct
+            WHERE ct.id = :clientTypeId
+              AND o.statusEnum IN :statuses
+            ORDER BY o.id ASC
+            """)
+    List<LoanRediscountObligation> findByStatusesAndClientTypeId(@Param("statuses") Collection<Integer> statuses,
+            @Param("clientTypeId") Long clientTypeId);
+
+    @Query("""
+            SELECT o FROM LoanRediscountObligation o
+            JOIN o.loan l
+            JOIN l.client c
+            JOIN c.clientType ct
+            WHERE o.fund.id = :fundId
+              AND ct.id = :clientTypeId
+              AND o.statusEnum IN :statuses
+            ORDER BY o.id ASC
+            """)
+    List<LoanRediscountObligation> findByStatusesAndFundIdAndClientTypeId(@Param("statuses") Collection<Integer> statuses,
+            @Param("fundId") Long fundId, @Param("clientTypeId") Long clientTypeId);
+
+    @Query("""
+            SELECT o FROM LoanRediscountObligation o
+            JOIN o.loan l
+            JOIN l.client c
+            JOIN c.clientType ct
+            WHERE l.loanProduct.id = :productId
+              AND ct.id = :clientTypeId
+              AND o.statusEnum IN :statuses
+            ORDER BY o.id ASC
+            """)
+    List<LoanRediscountObligation> findByStatusesAndProductIdAndClientTypeId(@Param("statuses") Collection<Integer> statuses,
+            @Param("productId") Long productId, @Param("clientTypeId") Long clientTypeId);
+
+    @Query("""
+            SELECT o FROM LoanRediscountObligation o
+            JOIN o.loan l
+            JOIN l.client c
+            JOIN c.clientType ct
+            WHERE o.fund.id = :fundId
+              AND l.loanProduct.id = :productId
+              AND ct.id = :clientTypeId
+              AND o.statusEnum IN :statuses
+            ORDER BY o.id ASC
+            """)
+    List<LoanRediscountObligation> findByStatusesAndFundIdAndProductIdAndClientTypeId(@Param("statuses") Collection<Integer> statuses,
+            @Param("fundId") Long fundId, @Param("productId") Long productId, @Param("clientTypeId") Long clientTypeId);
+
     default List<LoanRediscountObligation> findFiltered(final Long fundId, final Long productId, final Collection<Integer> statuses) {
         if (fundId != null && productId != null) {
             return findByStatusesAndFundIdAndProductId(statuses, fundId, productId);
@@ -76,5 +128,22 @@ public interface LoanRediscountObligationRepository extends JpaRepository<LoanRe
             return findByStatusesAndProductId(statuses, productId);
         }
         return findByStatuses(statuses);
+    }
+
+    default List<LoanRediscountObligation> findFilteredWithClientType(final Long fundId, final Long productId, final Long clientTypeId,
+            final Collection<Integer> statuses) {
+        if (clientTypeId == null) {
+            return findFiltered(fundId, productId, statuses);
+        }
+        if (fundId != null && productId != null) {
+            return findByStatusesAndFundIdAndProductIdAndClientTypeId(statuses, fundId, productId, clientTypeId);
+        }
+        if (fundId != null) {
+            return findByStatusesAndFundIdAndClientTypeId(statuses, fundId, clientTypeId);
+        }
+        if (productId != null) {
+            return findByStatusesAndProductIdAndClientTypeId(statuses, productId, clientTypeId);
+        }
+        return findByStatusesAndClientTypeId(statuses, clientTypeId);
     }
 }

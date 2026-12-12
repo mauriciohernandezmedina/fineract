@@ -160,6 +160,8 @@ public final class LoanProductsApiResourceSwagger {
         public String daysInYearCustomStrategy;
         @Schema(example = "true")
         public Boolean allowPartialPeriodInterestCalculation;
+        @Schema(example = "false")
+        public Boolean useFixed30DayPartialPeriod;
         @Schema(example = "179")
         public Integer overdueDaysForNPA;
         @Schema(example = "3")
@@ -1448,6 +1450,8 @@ public final class LoanProductsApiResourceSwagger {
         public GetLoanProductsResponse.GetLoansProductsInterestCalculationPeriodType interestCalculationPeriodType;
         @Schema(example = "false")
         public Boolean allowPartialPeriodInterestCalculation;
+        @Schema(example = "false")
+        public Boolean useFixed30DayPartialPeriod;
         @Schema(example = "mifos-standard-strategy")
         public String transactionProcessingStrategyCode;
         @Schema(example = "Mifos style")
@@ -1663,6 +1667,8 @@ public final class LoanProductsApiResourceSwagger {
         public String daysInYearCustomStrategy;
         @Schema(example = "true")
         public Boolean allowPartialPeriodInterestCalculation;
+        @Schema(example = "false")
+        public Boolean useFixed30DayPartialPeriod;
         @Schema(example = "179")
         public Integer overdueDaysForNPA;
         @Schema(example = "3")

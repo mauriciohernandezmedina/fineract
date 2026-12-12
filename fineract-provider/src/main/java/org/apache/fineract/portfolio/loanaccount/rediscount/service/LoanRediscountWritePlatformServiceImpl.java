@@ -511,6 +511,33 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
 
     @Override
     @Transactional
+    public CommandProcessingResult changeClientRate(final Long loanId, final JsonCommand command) {
+        validatePermission(PERM_CHANGE_RATE);
+        final Loan loan = loanRepositoryWrapper.findOneWithNotFoundDetection(loanId, true);
+        final LoanRediscountObligation obligation = findObligationOrThrow(loanId);
+
+        final LocalDate effectiveFromDate = extractLocalDate(command, "effectiveFromDate", null);
+        final BigDecimal newClientAnnualRate = extractBigDecimal(command, "newClientAnnualRate");
+
+        if (effectiveFromDate == null) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.effective.date.required",
+                    "effectiveFromDate is required for client rate change");
+        }
+        if (newClientAnnualRate == null || newClientAnnualRate.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.client.rate.must.be.positive",
+                    "newClientAnnualRate must be greater than zero");
+        }
+
+        applyClientRateChangeToObligation(obligation, loan, effectiveFromDate, newClientAnnualRate, true);
+
+        return new CommandProcessingResultBuilder() //
+                .withEntityId(obligation.getId()) //
+                .withLoanId(loanId) //
+                .build();
+    }
+
+    @Override
+    @Transactional
     public RediscountBatchPayResultData batchPayInstallments(final JsonCommand command) {
         validatePermission(PERM_PAY);
 
@@ -646,6 +673,128 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
                 updatedLoanIds);
     }
 
+    @Override
+    @Transactional
+    public RediscountBatchRateChangeResultData batchChangeClientRate(final JsonCommand command) {
+        validatePermission(PERM_CHANGE_RATE);
+
+        final Long fundId = extractLong(command, "fundId");
+        final Long productId = extractLong(command, "productId");
+        final Long clientTypeId = extractLong(command, "clientTypeId");
+        final List<Long> loanIdsFilter = extractLongList(command, "loanIds");
+        final LocalDate effectiveFromDate = extractLocalDate(command, "effectiveFromDate", null);
+        final BigDecimal newClientAnnualRate = extractBigDecimal(command, "newClientAnnualRate");
+
+        if (effectiveFromDate == null) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.effective.date.required",
+                    "effectiveFromDate is required for batch client rate change");
+        }
+        if (newClientAnnualRate == null || newClientAnnualRate.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.client.rate.must.be.positive",
+                    "newClientAnnualRate must be greater than zero");
+        }
+
+        final List<LoanRediscountObligation> candidates = obligationRepository.findFilteredWithClientType(fundId, productId, clientTypeId,
+                List.of(LoanRediscountObligationStatus.PENDING_ACTIVATION.getValue(), LoanRediscountObligationStatus.ACTIVE.getValue()));
+
+        final Set<Long> loanFilterSet = new HashSet<>(loanIdsFilter);
+        int matched = 0;
+        int updated = 0;
+        int skipped = 0;
+        final List<Long> updatedLoanIds = new ArrayList<>();
+
+        for (final LoanRediscountObligation obligation : candidates) {
+            final Loan loan = obligation.getLoan();
+            if (!loanFilterSet.isEmpty() && !loanFilterSet.contains(loan.getId())) {
+                continue;
+            }
+            matched++;
+            final boolean applied = applyClientRateChangeToObligation(obligation, loan, effectiveFromDate, newClientAnnualRate, false);
+            if (applied) {
+                updated++;
+                updatedLoanIds.add(loan.getId());
+            } else {
+                skipped++;
+            }
+        }
+
+        return new RediscountBatchRateChangeResultData(effectiveFromDate, null, newClientAnnualRate, true, matched, updated, skipped,
+                updatedLoanIds);
+    }
+
+    private boolean applyClientRateChangeToObligation(final LoanRediscountObligation obligation, final Loan loan,
+            final LocalDate effectiveFromDate, final BigDecimal newClientAnnualRate, final boolean failIfNoEligibleInstallment) {
+        if (loan == null || !loan.isRediscounted()) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.not.rediscounted",
+                        "Loan is not a rediscounted loan", loan != null ? loan.getId() : null);
+            }
+            return false;
+        }
+
+        if (!obligation.isActive() && !obligation.isPendingActivation()) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.obligation.closed.or.cancelled",
+                        "Cannot change client rate on closed or cancelled rediscount obligation", loan.getId());
+            }
+            return false;
+        }
+
+        if (loan.isProgressiveSchedule()) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.progressive.rate.change.not.supported",
+                        "Changing client rate on progressive rediscounted loan schedules is not supported", loan.getId());
+            }
+            return false;
+        }
+
+        if (newClientAnnualRate == null || newClientAnnualRate.compareTo(BigDecimal.ZERO) <= 0) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.client.rate.must.be.positive",
+                        "newClientAnnualRate must be greater than zero");
+            }
+            return false;
+        }
+
+        final BigDecimal currentFundingRate = obligation.getCurrentFundingRate();
+        if (currentFundingRate != null && newClientAnnualRate.compareTo(currentFundingRate) < 0) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.client.rate.below.funding.rate",
+                        "New client annual rate cannot be lower than current rediscount funding rate", newClientAnnualRate,
+                        currentFundingRate);
+            }
+            return false;
+        }
+
+        final LoanRepaymentScheduleInstallment targetClientInstallment = LoanRediscountScheduleCalculator
+                .findTargetClientInstallmentForRateChange(loan, effectiveFromDate);
+
+        final LocalDate rateLookupDate = targetClientInstallment != null ? targetClientInstallment.getFromDate() : effectiveFromDate;
+        final BigDecimal currentClientRate = resolveCurrentClientRate(loan, rateLookupDate);
+        if (currentClientRate != null && newClientAnnualRate.compareTo(currentClientRate) == 0) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.client.rate.unchanged",
+                        "New client annual rate matches current client annual rate", newClientAnnualRate);
+            }
+            return false;
+        }
+
+        if (targetClientInstallment == null) {
+            if (failIfNoEligibleInstallment) {
+                throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.no.eligible.installment.for.rate.change",
+                        "No unpaid client installment eligible for client rate change from " + effectiveFromDate, loan.getId());
+            }
+            return false;
+        }
+
+        regenerateClientScheduleForRateChange(loan, targetClientInstallment, newClientAnnualRate);
+
+        rateHistoryRepository.save(LoanRediscountRateHistory.createNew(loan.getId(), targetClientInstallment.getFromDate(),
+                currentFundingRate, newClientAnnualRate, true, getCurrentUserIdIfPresent(), null));
+        loanRepositoryWrapper.saveAndFlush(loan);
+        return true;
+    }
+
     private boolean applyRateChangeToObligation(final LoanRediscountObligation obligation, final Loan loan,
             final LocalDate effectiveFromDate, final BigDecimal newFundingAnnualRate, final boolean passToClient,
             final boolean failIfNoEligibleInstallment) {
@@ -730,20 +879,31 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
 
     private void regenerateClientScheduleForRateChange(final Loan loan, final LoanRediscountInstallment targetMirrorInstallment,
             final BigDecimal newClientRate) {
-        if (loan.isProgressiveSchedule()) {
-            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.progressive.rate.change.not.supported",
-                    "Passing rediscount funding rate changes to progressive loan schedules is not supported", loan.getId());
-        }
-
         final LoanRepaymentScheduleInstallment targetClientInstallment = loan.getRepaymentScheduleInstallments().stream()
                 .filter(ci -> !ci.isDownPayment() && !ci.isAdditional()
                         && targetMirrorInstallment.getInstallmentNumber().equals(ci.getInstallmentNumber()))
                 .findFirst().orElse(null);
 
+        if (targetClientInstallment == null) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.no.eligible.installment.for.rate.change",
+                    "No unpaid client installment eligible for rate change from " + targetMirrorInstallment.getFromDate(), loan.getId());
+        }
+        regenerateClientScheduleForRateChange(loan, targetClientInstallment, newClientRate);
+    }
+
+    private void regenerateClientScheduleForRateChange(final Loan loan, final LoanRepaymentScheduleInstallment targetClientInstallment,
+            final BigDecimal newClientRate) {
+        if (loan.isProgressiveSchedule()) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.progressive.rate.change.not.supported",
+                    "Passing rediscount funding rate changes to progressive loan schedules is not supported", loan.getId());
+        }
+
         if (targetClientInstallment == null
                 || !LoanRediscountScheduleCalculator.isClientInstallmentCompletelyUnpaid(targetClientInstallment)) {
             throw new GeneralPlatformDomainRuleException("error.msg.loan.rediscount.no.eligible.installment.for.rate.change",
-                    "No unpaid client installment eligible for rate change from " + targetMirrorInstallment.getFromDate(), loan.getId());
+                    "No unpaid client installment eligible for rate change from "
+                            + (targetClientInstallment != null ? targetClientInstallment.getFromDate() : null),
+                    loan.getId());
         }
 
         final LocalDate rescheduleFromDueDate = targetClientInstallment.getDueDate();

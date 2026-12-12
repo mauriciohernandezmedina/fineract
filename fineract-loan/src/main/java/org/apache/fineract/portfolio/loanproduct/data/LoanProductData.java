@@ -276,6 +276,8 @@ public class LoanProductData implements Serializable {
     private BigDecimal rediscountFundingRate;
     @Setter
     private boolean rediscountSimultaneousByDefault = true;
+    @Setter
+    private boolean useFixed30DayPartialPeriod;
 
     /**
      * Used when returning lookup information about loan product for dropdowns.
@@ -1305,6 +1307,7 @@ public class LoanProductData implements Serializable {
         this.isRediscounted = productData.isRediscounted;
         this.rediscountFundingRate = productData.rediscountFundingRate;
         this.rediscountSimultaneousByDefault = productData.rediscountSimultaneousByDefault;
+        this.useFixed30DayPartialPeriod = productData.useFixed30DayPartialPeriod;
     }
 
     private Collection<ChargeData> nullIfEmpty(final Collection<ChargeData> charges) {

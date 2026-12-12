@@ -30,9 +30,16 @@ public class RediscountBatchRateChangeResultData {
 
     private final LocalDate effectiveFromDate;
     private final BigDecimal newFundingAnnualRate;
+    private final BigDecimal newClientAnnualRate;
     private final boolean passToClient;
     private final int matchedCount;
     private final int updatedCount;
     private final int skippedCount;
     private final List<Long> updatedLoanIds;
+
+    public RediscountBatchRateChangeResultData(final LocalDate effectiveFromDate, final BigDecimal newFundingAnnualRate,
+            final boolean passToClient, final int matchedCount, final int updatedCount, final int skippedCount,
+            final List<Long> updatedLoanIds) {
+        this(effectiveFromDate, newFundingAnnualRate, null, passToClient, matchedCount, updatedCount, skippedCount, updatedLoanIds);
+    }
 }

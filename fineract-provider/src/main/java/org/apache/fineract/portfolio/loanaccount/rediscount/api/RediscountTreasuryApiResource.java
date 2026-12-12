@@ -138,6 +138,39 @@ public class RediscountTreasuryApiResource {
         return batchRateSerializer.serialize(result);
     }
 
+    @GET
+    @Path("/client-rate-change-preview")
+    @Produces({ MediaType.APPLICATION_JSON })
+    @Operation(summary = "Preview batch client/intermediation rate change across eligible obligations")
+    public String previewClientRateChange(@QueryParam("fundId") final Long fundId, @QueryParam("productId") final Long productId,
+            @QueryParam("clientTypeId") final Long clientTypeId, @QueryParam("effectiveFromDate") final String effectiveFromDateStr,
+            @QueryParam("newClientAnnualRate") final BigDecimal newClientAnnualRate, @QueryParam("dateFormat") final String dateFormat,
+            @QueryParam("locale") final String locale, @Context final UriInfo uriInfo) {
+        context.authenticatedUser().validateHasReadPermission(RESOURCE_NAME);
+
+        final LocalDate effectiveFromDate = parseQueryDate(effectiveFromDateStr, "effectiveFromDate", dateFormat, locale);
+        final List<RediscountRateChangePreviewData> result = readPlatformService.previewClientRateChange(fundId, productId, clientTypeId,
+                effectiveFromDate, newClientAnnualRate);
+        final ApiRequestJsonSerializationSettings settings = apiRequestParameterHelper.process(uriInfo.getQueryParameters());
+        return ratePreviewSerializer.serialize(settings, result);
+    }
+
+    @POST
+    @Path("/batch-change-client-rate")
+    @Consumes({ MediaType.APPLICATION_JSON })
+    @Produces({ MediaType.APPLICATION_JSON })
+    @Operation(summary = "Apply batch client/intermediation rate change across filtered obligations")
+    public String batchChangeClientRate(final String apiRequestBodyAsJson) {
+        context.authenticatedUser().validateHasPermissionTo("CHANGERATE_LOANREDISCOUNT");
+
+        final String body = StringUtils.defaultIfBlank(apiRequestBodyAsJson, "{}");
+        final JsonElement parsed = fromApiJsonHelper.parse(body);
+        final JsonCommand command = JsonCommand.from(body, parsed, fromApiJsonHelper, RESOURCE_NAME, null, null, null, null, null, null,
+                null, null, null, null, null, null, null);
+        final RediscountBatchRateChangeResultData result = writePlatformService.batchChangeClientRate(command);
+        return batchRateSerializer.serialize(result);
+    }
+
     private LocalDate parseQueryDate(final String rawDate, final String paramName, final String dateFormat, final String localeStr) {
         if (StringUtils.isBlank(rawDate)) {
             return null;

@@ -75,7 +75,7 @@ public class LoanRediscountApiResource {
     @POST
     @Consumes({ MediaType.APPLICATION_JSON })
     @Produces({ MediaType.APPLICATION_JSON })
-    @Operation(summary = "Execute rediscount command (activate, pay, prepay, changeRate)")
+    @Operation(summary = "Execute rediscount command (activate, pay, prepay, changeRate, changeClientRate)")
     public String executeRediscountCommand(@PathParam("loanId") final Long loanId, @QueryParam("command") final String commandParam,
             final String apiRequestBodyAsJson) {
         final String body = StringUtils.defaultIfBlank(apiRequestBodyAsJson, "{}");
@@ -96,8 +96,12 @@ public class LoanRediscountApiResource {
         } else if (is(commandParam, "changeRate")) {
             context.authenticatedUser().validateHasPermissionTo("CHANGERATE_LOANREDISCOUNT");
             result = writePlatformService.changeRate(loanId, command);
+        } else if (is(commandParam, "changeClientRate")) {
+            context.authenticatedUser().validateHasPermissionTo("CHANGERATE_LOANREDISCOUNT");
+            result = writePlatformService.changeClientRate(loanId, command);
         } else {
-            throw new UnrecognizedQueryParamException("command", commandParam, "activate", "pay", "prepay", "changeRate");
+            throw new UnrecognizedQueryParamException("command", commandParam, "activate", "pay", "prepay", "changeRate",
+                    "changeClientRate");
         }
         return toApiJsonSerializer.serializeResult(result);
     }

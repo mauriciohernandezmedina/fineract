@@ -53,6 +53,7 @@ public class LoanConfigurationDetails implements ILoanConfigurationDetails {
     private final boolean interestRecognitionOnDisbursementDate;
     private final DaysInYearCustomStrategyType daysInYearCustomStrategy;
     private final boolean allowPartialPeriodInterestCalculation;
+    private final boolean useFixed30DayPartialPeriod;
     @Getter
     private final boolean isInterestRecalculationEnabled;
     @Getter
@@ -74,6 +75,23 @@ public class LoanConfigurationDetails implements ILoanConfigurationDetails {
             boolean isInterestRecalculationEnabled, RecalculationFrequencyType restFrequencyType,
             LoanPreCloseInterestCalculationStrategy preCloseInterestCalculationStrategy, boolean allowFullTermForTranche,
             LoanScheduleProcessingType loanScheduleProcessingType) {
+        this(currency, interestRatePerPeriod, annualNominalInterestRate, interestChargingGrace, interestPaymentGrace, principalGrace,
+                recurringMoratoriumOnPrincipalPeriods, interestMethod, interestCalculationPeriodMethod, daysInYearType, daysInMonthType,
+                amortizationMethod, repaymentPeriodFrequencyType, repaymentEvery, numberOfRepayments, interestRecognitionOnDisbursementDate,
+                daysInYearCustomStrategy, allowPartialPeriodInterestCalculation, false, isInterestRecalculationEnabled, restFrequencyType,
+                preCloseInterestCalculationStrategy, allowFullTermForTranche, loanScheduleProcessingType);
+    }
+
+    public LoanConfigurationDetails(CurrencyData currency, BigDecimal interestRatePerPeriod, BigDecimal annualNominalInterestRate,
+            Integer interestChargingGrace, Integer interestPaymentGrace, Integer principalGrace,
+            Integer recurringMoratoriumOnPrincipalPeriods, InterestMethod interestMethod,
+            InterestCalculationPeriodMethod interestCalculationPeriodMethod, DaysInYearType daysInYearType, DaysInMonthType daysInMonthType,
+            AmortizationMethod amortizationMethod, PeriodFrequencyType repaymentPeriodFrequencyType, Integer repaymentEvery,
+            Integer numberOfRepayments, boolean interestRecognitionOnDisbursementDate,
+            DaysInYearCustomStrategyType daysInYearCustomStrategy, boolean allowPartialPeriodInterestCalculation,
+            boolean useFixed30DayPartialPeriod, boolean isInterestRecalculationEnabled, RecalculationFrequencyType restFrequencyType,
+            LoanPreCloseInterestCalculationStrategy preCloseInterestCalculationStrategy, boolean allowFullTermForTranche,
+            LoanScheduleProcessingType loanScheduleProcessingType) {
         this.currency = currency;
         this.interestRatePerPeriod = interestRatePerPeriod;
         this.annualNominalInterestRate = annualNominalInterestRate;
@@ -92,6 +110,7 @@ public class LoanConfigurationDetails implements ILoanConfigurationDetails {
         this.interestRecognitionOnDisbursementDate = interestRecognitionOnDisbursementDate;
         this.daysInYearCustomStrategy = daysInYearCustomStrategy;
         this.allowPartialPeriodInterestCalculation = allowPartialPeriodInterestCalculation;
+        this.useFixed30DayPartialPeriod = useFixed30DayPartialPeriod;
         this.isInterestRecalculationEnabled = isInterestRecalculationEnabled;
         this.restFrequencyType = restFrequencyType;
         this.preCloseInterestCalculationStrategy = preCloseInterestCalculationStrategy;
@@ -110,6 +129,11 @@ public class LoanConfigurationDetails implements ILoanConfigurationDetails {
     @Override
     public boolean isAllowPartialPeriodInterestCalculation() {
         return allowPartialPeriodInterestCalculation;
+    }
+
+    @Override
+    public boolean isUseFixed30DayPartialPeriod() {
+        return useFixed30DayPartialPeriod;
     }
 
     @Override

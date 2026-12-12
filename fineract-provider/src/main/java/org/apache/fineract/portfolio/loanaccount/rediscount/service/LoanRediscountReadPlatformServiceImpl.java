@@ -28,6 +28,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.portfolio.loanaccount.domain.Loan;
+import org.apache.fineract.portfolio.loanaccount.domain.LoanRepaymentScheduleInstallment;
 import org.apache.fineract.portfolio.loanaccount.domain.LoanRepositoryWrapper;
 import org.apache.fineract.portfolio.loanaccount.rediscount.data.LoanRediscountData;
 import org.apache.fineract.portfolio.loanaccount.rediscount.data.LoanRediscountInstallmentData;
@@ -257,6 +258,63 @@ public class LoanRediscountReadPlatformServiceImpl implements LoanRediscountRead
                     obligation.getFund() != null ? obligation.getFund().getName() : null, clientName, currentFundingRate, currentClientRate,
                     newFundingAnnualRate, projectedClientRate, passToClient, target != null ? target.getInstallmentNumber() : null,
                     target != null ? target.getFromDate() : null, affectedCount, eligible, ineligibleReason));
+        }
+        return previews;
+    }
+
+    @Override
+    public List<RediscountRateChangePreviewData> previewClientRateChange(final Long fundId, final Long productId, final Long clientTypeId,
+            final LocalDate effectiveFromDate, final BigDecimal newClientAnnualRate) {
+        validateReadPermission();
+
+        final List<LoanRediscountObligation> obligations = obligationRepository.findFilteredWithClientType(fundId, productId, clientTypeId,
+                List.of(LoanRediscountObligationStatus.PENDING_ACTIVATION.getValue(), LoanRediscountObligationStatus.ACTIVE.getValue()));
+
+        final List<RediscountRateChangePreviewData> previews = new ArrayList<>(obligations.size());
+        for (final LoanRediscountObligation obligation : obligations) {
+            final Loan loan = obligation.getLoan();
+            final List<LoanRediscountRateHistory> historyList = rateHistoryRepository
+                    .findByLoanIdOrderByEffectiveFromDateAscIdAsc(loan.getId());
+            final BigDecimal currentClientRate = resolveCurrentClientRate(loan, historyList);
+            final BigDecimal currentFundingRate = obligation.getCurrentFundingRate();
+
+            final LoanRepaymentScheduleInstallment target = loan.isProgressiveSchedule() ? null
+                    : LoanRediscountScheduleCalculator.findTargetClientInstallmentForRateChange(loan, effectiveFromDate);
+
+            final Integer targetInstallmentNumber = target != null ? target.getInstallmentNumber() : null;
+            final int affectedCount = targetInstallmentNumber == null ? 0
+                    : (int) loan.getRepaymentScheduleInstallments().stream()
+                            .filter(ci -> !ci.isDownPayment() && !ci.isAdditional() && ci.getInstallmentNumber() >= targetInstallmentNumber)
+                            .count();
+
+            boolean eligible = target != null && newClientAnnualRate != null && newClientAnnualRate.compareTo(BigDecimal.ZERO) > 0;
+            String ineligibleReason = null;
+            if (newClientAnnualRate == null || newClientAnnualRate.compareTo(BigDecimal.ZERO) <= 0) {
+                ineligibleReason = "error.msg.loan.rediscount.client.rate.must.be.positive";
+                eligible = false;
+            } else if (loan.isProgressiveSchedule()) {
+                ineligibleReason = "error.msg.loan.rediscount.progressive.rate.change.not.supported";
+                eligible = false;
+            } else if (currentFundingRate != null && newClientAnnualRate.compareTo(currentFundingRate) < 0) {
+                ineligibleReason = "error.msg.loan.rediscount.client.rate.below.funding.rate";
+                eligible = false;
+            } else if (currentClientRate != null && newClientAnnualRate.compareTo(currentClientRate) == 0) {
+                ineligibleReason = "error.msg.loan.rediscount.client.rate.unchanged";
+                eligible = false;
+            } else if (target == null) {
+                ineligibleReason = "error.msg.loan.rediscount.no.eligible.installment.for.rate.change";
+                eligible = false;
+            }
+
+            final String clientName = loan.getClient() != null ? loan.getClient().getDisplayName()
+                    : (loan.getGroup() != null ? loan.getGroup().getName() : null);
+
+            previews.add(new RediscountRateChangePreviewData(obligation.getId(), loan.getId(), loan.getAccountNumber(),
+                    loan.loanProduct().getId(), loan.loanProduct().getName(),
+                    obligation.getFund() != null ? obligation.getFund().getId() : null,
+                    obligation.getFund() != null ? obligation.getFund().getName() : null, clientName, currentFundingRate, currentClientRate,
+                    currentFundingRate, newClientAnnualRate, true, targetInstallmentNumber, target != null ? target.getFromDate() : null,
+                    affectedCount, eligible, ineligibleReason));
         }
         return previews;
     }

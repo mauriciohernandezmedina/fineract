@@ -298,6 +298,7 @@ public class LoanAccountData {
     private Boolean isRediscounted;
     private BigDecimal rediscountFundingRate;
     private Boolean rediscountSimultaneousDisbursement;
+    private Boolean useFixed30DayPartialPeriod;
 
     public static LoanAccountData importInstanceIndividual(EnumOptionData loanTypeEnumOption, Long clientId, Long productId,
             Long loanOfficerId, LocalDate submittedOnDate, Long fundId, BigDecimal principal, Integer numberOfRepayments,
@@ -454,7 +455,8 @@ public class LoanAccountData {
                 .setDaysInYearCustomStrategyOptions(product.getDaysInYearCustomStrategyOptions())
                 .setDaysInYearCustomStrategy(product.getDaysInYearCustomStrategy()).setIsRediscounted(product.isRediscounted())
                 .setRediscountFundingRate(product.getRediscountFundingRate())
-                .setRediscountSimultaneousDisbursement(product.isRediscountSimultaneousByDefault());
+                .setRediscountSimultaneousDisbursement(product.isRediscountSimultaneousByDefault())
+                .setUseFixed30DayPartialPeriod(product.isUseFixed30DayPartialPeriod());
     }
 
     /*

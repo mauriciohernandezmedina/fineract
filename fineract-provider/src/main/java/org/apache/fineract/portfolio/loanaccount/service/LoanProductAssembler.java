@@ -96,6 +96,8 @@ public class LoanProductAssembler {
                 .fromInt(command.integerValueOfParameterNamed("interestCalculationPeriodType"));
         final boolean allowPartialPeriodInterestCalculation = command
                 .booleanPrimitiveValueOfParameterNamed(LoanProductConstants.ALLOW_PARTIAL_PERIOD_INTEREST_CALCUALTION_PARAM_NAME);
+        final boolean useFixed30DayPartialPeriod = command
+                .booleanPrimitiveValueOfParameterNamed(LoanProductConstants.USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME);
         final AmortizationMethod amortizationMethod = AmortizationMethod.fromInt(command.integerValueOfParameterNamed("amortizationType"));
         final PeriodFrequencyType repaymentFrequencyType = PeriodFrequencyType
                 .fromInt(command.integerValueOfParameterNamed("repaymentFrequencyType"));
@@ -366,6 +368,7 @@ public class LoanProductAssembler {
                 daysInYearCustomStrategy, enableIncomeCapitalization, capitalizedIncomeCalculationType, capitalizedIncomeStrategy,
                 capitalizedIncomeType, enableBuyDownFee, buyDownFeeCalculationType, buyDownFeeStrategy, buyDownFeeIncomeType,
                 merchantBuyDownFee, allowFullTermForTranche);
+        loanProduct.getLoanProductRelatedDetail().setUseFixed30DayPartialPeriod(useFixed30DayPartialPeriod);
         loanProduct.setRediscounted(isRediscounted);
         loanProduct.setRediscountFundingRate(rediscountFundingRate);
         loanProduct.setRediscountSimultaneousByDefault(rediscountSimultaneousByDefault);

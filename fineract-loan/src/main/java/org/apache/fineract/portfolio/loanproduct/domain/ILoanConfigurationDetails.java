@@ -51,6 +51,10 @@ public interface ILoanConfigurationDetails {
 
     boolean isAllowPartialPeriodInterestCalculation();
 
+    default boolean isUseFixed30DayPartialPeriod() {
+        return false;
+    }
+
     Integer getRepayEvery();
 
     PeriodFrequencyType getRepaymentPeriodFrequencyType();

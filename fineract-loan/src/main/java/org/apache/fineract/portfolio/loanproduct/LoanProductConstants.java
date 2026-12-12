@@ -131,6 +131,7 @@ public interface LoanProductConstants {
     String maximumGapBetweenInstallments = "maximumGap";
 
     String ALLOW_PARTIAL_PERIOD_INTEREST_CALCUALTION_PARAM_NAME = "allowPartialPeriodInterestCalculation";
+    String USE_FIXED_30_DAY_PARTIAL_PERIOD_PARAM_NAME = "useFixed30DayPartialPeriod";
 
     String CAN_USE_FOR_TOPUP = "canUseForTopup";
 

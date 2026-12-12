@@ -36,5 +36,19 @@ public record LoanRepaymentScheduleModelData(@NotNull LocalDate scheduleGenerati
         BigDecimal downPaymentPercentage, Integer installmentAmountInMultiplesOf, Integer fixedLength,
         @NotNull Boolean interestRecognitionOnDisbursementDate, @Nullable DaysInYearCustomStrategyType daysInYearCustomStrategy,
         @NotNull InterestMethod interestMethod, @NotNull boolean allowPartialPeriodInterestCalculation,
-        @NotNull boolean allowFullTermForTranche) {
+        @NotNull boolean allowFullTermForTranche, @NotNull boolean useFixed30DayPartialPeriod) {
+
+    public LoanRepaymentScheduleModelData(@NotNull LocalDate scheduleGenerationStartDate, @NotNull CurrencyData currency,
+            @NotNull BigDecimal disbursementAmount, @NotNull LocalDate disbursementDate, @NotNull int numberOfRepayments,
+            @NotNull int repaymentFrequency, @NotBlank String repaymentFrequencyType, @NotNull BigDecimal annualNominalInterestRate,
+            @NotNull boolean downPaymentEnabled, @NotNull DaysInMonthType daysInMonth, @NotNull DaysInYearType daysInYear,
+            BigDecimal downPaymentPercentage, Integer installmentAmountInMultiplesOf, Integer fixedLength,
+            @NotNull Boolean interestRecognitionOnDisbursementDate, @Nullable DaysInYearCustomStrategyType daysInYearCustomStrategy,
+            @NotNull InterestMethod interestMethod, @NotNull boolean allowPartialPeriodInterestCalculation,
+            @NotNull boolean allowFullTermForTranche) {
+        this(scheduleGenerationStartDate, currency, disbursementAmount, disbursementDate, numberOfRepayments, repaymentFrequency,
+                repaymentFrequencyType, annualNominalInterestRate, downPaymentEnabled, daysInMonth, daysInYear, downPaymentPercentage,
+                installmentAmountInMultiplesOf, fixedLength, interestRecognitionOnDisbursementDate, daysInYearCustomStrategy,
+                interestMethod, allowPartialPeriodInterestCalculation, allowFullTermForTranche, false);
+    }
 }

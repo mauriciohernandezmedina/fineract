@@ -43,7 +43,11 @@ public interface LoanRediscountWritePlatformService {
 
     CommandProcessingResult changeRate(Long loanId, JsonCommand command);
 
+    CommandProcessingResult changeClientRate(Long loanId, JsonCommand command);
+
     RediscountBatchPayResultData batchPayInstallments(JsonCommand command);
 
     RediscountBatchRateChangeResultData batchChangeRate(JsonCommand command);
+
+    RediscountBatchRateChangeResultData batchChangeClientRate(JsonCommand command);
 }
