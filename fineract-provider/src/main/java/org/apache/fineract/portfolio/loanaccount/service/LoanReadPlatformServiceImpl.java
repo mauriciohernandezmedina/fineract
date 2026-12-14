@@ -139,6 +139,7 @@ import org.apache.fineract.portfolio.loanaccount.loanschedule.data.OverdueLoanSc
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleProcessingType;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleType;
 import org.apache.fineract.portfolio.loanaccount.mapper.LoanTransactionMapper;
+import org.apache.fineract.portfolio.loanaccount.prepayment.service.LoanExtraordinaryPrepaymentService;
 import org.apache.fineract.portfolio.loanaccount.repository.LoanBuyDownFeeBalanceRepository;
 import org.apache.fineract.portfolio.loanaccount.repository.LoanCapitalizedIncomeBalanceRepository;
 import org.apache.fineract.portfolio.loanaccount.serialization.LoanForeclosureValidator;
@@ -200,6 +201,7 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService, Loa
     private final InterestRefundServiceDelegate interestRefundServiceDelegate;
     private final LoanMaximumAmountCalculator loanMaximumAmountCalculator;
     private final LoanRepaymentScheduleService loanRepaymentScheduleService;
+    private final LoanExtraordinaryPrepaymentService loanExtraordinaryPrepaymentService;
 
     @Override
     public LoanAccountData retrieveOne(final Long loanId) {
@@ -549,7 +551,18 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService, Loa
         LoanTransactionData loanTransactionData = this.jdbcTemplate.queryForObject("select " + mapper.schema(), mapper, // NOSONAR
                 LoanTransactionType.REPAYMENT.getValue(), LoanTransactionType.DOWN_PAYMENT.getValue(), loanId);
         final Collection<PaymentTypeData> paymentOptions = this.paymentTypeReadPlatformService.retrieveAllPaymentTypes();
-        return LoanTransactionData.templateOnTop(loanTransactionData, paymentOptions);
+        final LoanTransactionData template = LoanTransactionData.templateOnTop(loanTransactionData, paymentOptions);
+        final Loan loan = this.loanRepositoryWrapper.findOneWithNotFoundDetection(loanId, true);
+        final LoanExtraordinaryPrepaymentService.TemplateEligibility eligibility = this.loanExtraordinaryPrepaymentService
+                .evaluateTemplateEligibility(loan);
+        template.setIsInterestRecalculationEnabled(eligibility.isInterestRecalculationEnabled());
+        template.setLoanScheduleType(eligibility.loanScheduleType());
+        template.setIsRediscounted(eligibility.isRediscounted());
+        template.setEligibleForExtraordinaryPrincipalPrepayment(eligibility.eligibleForExtraordinaryPrincipalPrepayment());
+        template.setExtraordinaryPrepaymentIneligibleReason(eligibility.extraordinaryPrepaymentIneligibleReason());
+        template.setNextInstallmentDueAmount(eligibility.nextInstallmentDueAmount());
+        template.setOutstandingPrincipalBalance(eligibility.outstandingPrincipalBalance());
+        return template;
     }
 
     @Override
@@ -699,6 +712,8 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService, Loa
             LoanTransactionData loanTransactionData = this.jdbcTemplate.queryForObject(sql, rm, loanId, transactionId); // NOSONAR
             loanTransactionData.setTransactionRelations(
                     loanTransactionRelationReadService.fetchLoanTransactionRelationDataFrom(loanTransactionData.getId()));
+            loanTransactionData.setIsExtraordinaryPrincipalPrepayment(
+                    this.loanExtraordinaryPrepaymentService.isExtraordinaryPrincipalPrepayment(loanTransactionData.getId()));
             return loanTransactionData;
         } catch (final EmptyResultDataAccessException e) {
             throw new LoanTransactionNotFoundException(transactionId, e);

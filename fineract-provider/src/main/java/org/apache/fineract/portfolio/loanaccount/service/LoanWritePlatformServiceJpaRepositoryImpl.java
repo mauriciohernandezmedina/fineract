@@ -202,6 +202,8 @@ import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanSchedul
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleModelPeriod;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.service.LoanScheduleHistoryWritePlatformService;
 import org.apache.fineract.portfolio.loanaccount.mapper.LoanMapper;
+import org.apache.fineract.portfolio.loanaccount.prepayment.domain.LoanExtraordinaryPrepaymentStrategy;
+import org.apache.fineract.portfolio.loanaccount.prepayment.service.LoanExtraordinaryPrepaymentService;
 import org.apache.fineract.portfolio.loanaccount.rediscount.service.LoanRediscountWritePlatformService;
 import org.apache.fineract.portfolio.loanaccount.rescheduleloan.domain.LoanRescheduleRequest;
 import org.apache.fineract.portfolio.loanaccount.serialization.LoanApplicationValidator;
@@ -292,6 +294,7 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
     private final LoanBalanceService loanBalanceService;
     private final LoanTransactionService loanTransactionService;
     private final LoanRediscountWritePlatformService loanRediscountWritePlatformService;
+    private final LoanExtraordinaryPrepaymentService loanExtraordinaryPrepaymentService;
 
     @Transactional
     @Override
@@ -1155,10 +1158,28 @@ public class LoanWritePlatformServiceJpaRepositoryImpl implements LoanWritePlatf
         final HolidayDetailDTO holidayDetailDto = null;
         boolean isAccountTransfer = false;
 
+        LoanExtraordinaryPrepaymentService.SnapshotContext prepaymentContext = null;
+        final String excessPaymentMode = command.stringValueOfParameterNamed(LoanExtraordinaryPrepaymentService.EXCESS_PAYMENT_MODE_PARAM);
+        if (repaymentTransactionType.isRepayment()
+                && LoanExtraordinaryPrepaymentService.EXCESS_MODE_EXTRAORDINARY_PRINCIPAL.equalsIgnoreCase(excessPaymentMode)) {
+            final String strategyParam = command.stringValueOfParameterNamed(LoanExtraordinaryPrepaymentService.PREPAYMENT_STRATEGY_PARAM);
+            final LoanExtraordinaryPrepaymentStrategy strategy = LoanExtraordinaryPrepaymentStrategy.fromString(strategyParam);
+            changes.put(LoanExtraordinaryPrepaymentService.EXCESS_PAYMENT_MODE_PARAM,
+                    LoanExtraordinaryPrepaymentService.EXCESS_MODE_EXTRAORDINARY_PRINCIPAL);
+            if (strategy != null) {
+                changes.put(LoanExtraordinaryPrepaymentService.PREPAYMENT_STRATEGY_PARAM, strategy.name());
+            }
+            prepaymentContext = this.loanExtraordinaryPrepaymentService.validateAndApplyBeforeRepayment(loan, transactionDate,
+                    transactionAmount, strategy);
+        }
+
         LoanTransaction loanTransaction = this.loanAccountDomainService.makeRepayment(repaymentTransactionType, loan, transactionDate,
                 transactionAmount, paymentDetail, noteText, txnExternalId, isRecoveryRepayment, chargeRefundChargeType, isAccountTransfer,
                 holidayDetailDto, isHolidayValidationDone);
         loan = loanTransaction.getLoan();
+        if (prepaymentContext != null) {
+            this.loanExtraordinaryPrepaymentService.recordAppliedPrepayment(loan, loanTransaction, prepaymentContext);
+        }
         this.loanAccountDomainService.updateAndSaveLoanCollateralTransactionsForIndividualAccounts(loan, loanTransaction);
 
         return new CommandProcessingResultBuilder() //

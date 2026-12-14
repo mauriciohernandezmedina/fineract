@@ -217,6 +217,95 @@ public class LoanRediscountScheduleCalculator {
         return result;
     }
 
+    /**
+     * Rebuilds the base mirror schedule using the installment numbers and dates already stored on
+     * {@code obligation.getInstallments()}, decoupled from {@code loan.getRepaymentScheduleInstallments()} so that
+     * client-side term reductions do not corrupt mirror schedule replay on undo.
+     */
+    public List<LoanRediscountInstallment> buildInitialMirrorInstallmentsFromObligation(final Loan loan,
+            final LoanRediscountObligation obligation, final BigDecimal fundingAnnualRate) {
+        final List<LoanRediscountInstallment> existingMirror = obligation.getInstallments() == null ? List.of()
+                : obligation.getInstallments().stream().sorted(Comparator.comparing(LoanRediscountInstallment::getInstallmentNumber))
+                        .toList();
+        if (existingMirror.isEmpty()) {
+            return buildInitialMirrorInstallments(loan, obligation, fundingAnnualRate);
+        }
+
+        final int count = existingMirror.size();
+        final List<LoanRediscountInstallment> result = new ArrayList<>(count);
+        final int scale = resolveScale(loan);
+        final RoundingMode roundingMode = MoneyHelper.getRoundingMode();
+        BigDecimal remainingBalance = nonNull(obligation.getPrincipalAmount()).setScale(scale, roundingMode);
+        final BigDecimal periodicRate = calculatePeriodicRate(loan, fundingAnnualRate);
+        final LoanProductRelatedDetail detail = resolveLoanDetail(loan);
+
+        if (isFixed30DayPartialPeriodActive(detail)) {
+            final Map<Integer, LoanRepaymentScheduleInstallment> clientByNumber = new HashMap<>();
+            if (loan != null && loan.getRepaymentScheduleInstallments() != null) {
+                for (final LoanRepaymentScheduleInstallment ci : loan.getRepaymentScheduleInstallments()) {
+                    if (!ci.isDownPayment() && !ci.isAdditional() && ci.getInstallmentNumber() != null) {
+                        clientByNumber.put(ci.getInstallmentNumber(), ci);
+                    }
+                }
+            }
+            final boolean[] interestOnly = new boolean[count];
+            int amortizingCount = 0;
+            for (int i = 0; i < count; i++) {
+                final LoanRediscountInstallment m = existingMirror.get(i);
+                final LoanRepaymentScheduleInstallment clientInst = clientByNumber.get(m.getInstallmentNumber());
+                final boolean isZeroPrincipal = clientInst != null ? nonNull(clientInst.getPrincipal()).compareTo(BigDecimal.ZERO) == 0
+                        : (i == 0 && nonNull(m.getPrincipalAmount()).compareTo(BigDecimal.ZERO) == 0);
+                interestOnly[i] = isZeroPrincipal;
+                if (!isZeroPrincipal) {
+                    amortizingCount++;
+                }
+            }
+            if (amortizingCount > 0) {
+                final BigDecimal pmt = calculateLevelPayment(remainingBalance, periodicRate, amortizingCount, scale);
+                int amortizingRemaining = amortizingCount;
+                for (int i = 0; i < count; i++) {
+                    final LoanRediscountInstallment baseInst = existingMirror.get(i);
+                    final BigDecimal interest = calculateInstallmentInterest(loan, remainingBalance, fundingAnnualRate,
+                            baseInst.getFromDate(), baseInst.getDueDate());
+                    final BigDecimal principal;
+                    if (interestOnly[i]) {
+                        principal = BigDecimal.ZERO.setScale(scale, roundingMode);
+                    } else {
+                        amortizingRemaining--;
+                        if (amortizingRemaining == 0) {
+                            principal = remainingBalance;
+                        } else {
+                            principal = pmt.subtract(interest).max(BigDecimal.ZERO).min(remainingBalance).setScale(scale, roundingMode);
+                        }
+                    }
+                    final LoanRediscountInstallment mirror = LoanRediscountInstallment.createNew(obligation,
+                            baseInst.getInstallmentNumber(), baseInst.getFromDate(), baseInst.getDueDate(), principal, interest,
+                            fundingAnnualRate);
+                    result.add(mirror);
+                    remainingBalance = remainingBalance.subtract(principal).max(BigDecimal.ZERO);
+                }
+                return result;
+            }
+        }
+
+        final BigDecimal pmt = calculateLevelPayment(remainingBalance, periodicRate, count, scale);
+        for (int i = 0; i < count; i++) {
+            final LoanRediscountInstallment baseInst = existingMirror.get(i);
+            final BigDecimal interest = computePeriodicInterest(remainingBalance, periodicRate, scale, roundingMode);
+            final BigDecimal principal;
+            if (i == count - 1) {
+                principal = remainingBalance;
+            } else {
+                principal = pmt.subtract(interest).max(BigDecimal.ZERO).min(remainingBalance).setScale(scale, roundingMode);
+            }
+            final LoanRediscountInstallment mirror = LoanRediscountInstallment.createNew(obligation, baseInst.getInstallmentNumber(),
+                    baseInst.getFromDate(), baseInst.getDueDate(), principal, interest, fundingAnnualRate);
+            result.add(mirror);
+            remainingBalance = remainingBalance.subtract(principal).max(BigDecimal.ZERO);
+        }
+        return result;
+    }
+
     public void recalculateAfterPrepayment(final LoanRediscountObligation obligation, final Loan loan, final BigDecimal extraPrincipalPaid,
             final LoanRediscountPrepaymentStrategy strategy) {
         final int scale = resolveScale(loan);

@@ -129,6 +129,23 @@ public class LoanTransactionData implements Serializable {
     private LocalDate nextInstallmentDueDate;
     private LocalDate calculatedStartDate;
 
+    @Setter
+    private Boolean isInterestRecalculationEnabled;
+    @Setter
+    private String loanScheduleType;
+    @Setter
+    private Boolean isRediscounted;
+    @Setter
+    private Boolean eligibleForExtraordinaryPrincipalPrepayment;
+    @Setter
+    private String extraordinaryPrepaymentIneligibleReason;
+    @Setter
+    private BigDecimal nextInstallmentDueAmount;
+    @Setter
+    private BigDecimal outstandingPrincipalBalance;
+    @Setter
+    private Boolean isExtraordinaryPrincipalPrepayment;
+
     public static LoanTransactionData importInstance(BigDecimal repaymentAmount, LocalDate lastRepaymentDate, Long repaymentTypeId,
             Integer rowIndex, String locale, String dateFormat) {
         return LoanTransactionData.builder().transactionAmount(repaymentAmount).transactionDate(lastRepaymentDate)
@@ -158,7 +175,14 @@ public class LoanTransactionData implements Serializable {
                 .externalId(loanTransactionData.externalId).transfer(loanTransactionData.transfer)
                 .fixedEmiAmount(loanTransactionData.fixedEmiAmount).outstandingLoanBalance(loanTransactionData.outstandingLoanBalance)
                 .manuallyReversed(loanTransactionData.manuallyReversed).loanId(loanTransactionData.loanId)
-                .externalLoanId(loanTransactionData.externalLoanId).build();
+                .externalLoanId(loanTransactionData.externalLoanId)
+                .isInterestRecalculationEnabled(loanTransactionData.isInterestRecalculationEnabled)
+                .loanScheduleType(loanTransactionData.loanScheduleType).isRediscounted(loanTransactionData.isRediscounted)
+                .eligibleForExtraordinaryPrincipalPrepayment(loanTransactionData.eligibleForExtraordinaryPrincipalPrepayment)
+                .extraordinaryPrepaymentIneligibleReason(loanTransactionData.extraordinaryPrepaymentIneligibleReason)
+                .nextInstallmentDueAmount(loanTransactionData.nextInstallmentDueAmount)
+                .outstandingPrincipalBalance(loanTransactionData.outstandingPrincipalBalance)
+                .isExtraordinaryPrincipalPrepayment(loanTransactionData.isExtraordinaryPrincipalPrepayment).build();
     }
 
     public static LoanTransactionData templateOnTop(final LoanTransactionData loanTransactionData, final LoanTransactionEnumData typeOf) {
@@ -172,7 +196,14 @@ public class LoanTransactionData implements Serializable {
                 .paymentTypeOptions(loanTransactionData.paymentTypeOptions).externalId(loanTransactionData.externalId)
                 .transfer(loanTransactionData.transfer).fixedEmiAmount(loanTransactionData.fixedEmiAmount)
                 .outstandingLoanBalance(loanTransactionData.outstandingLoanBalance).manuallyReversed(loanTransactionData.manuallyReversed)
-                .loanId(loanTransactionData.loanId).externalLoanId(loanTransactionData.externalLoanId).build();
+                .loanId(loanTransactionData.loanId).externalLoanId(loanTransactionData.externalLoanId)
+                .isInterestRecalculationEnabled(loanTransactionData.isInterestRecalculationEnabled)
+                .loanScheduleType(loanTransactionData.loanScheduleType).isRediscounted(loanTransactionData.isRediscounted)
+                .eligibleForExtraordinaryPrincipalPrepayment(loanTransactionData.eligibleForExtraordinaryPrincipalPrepayment)
+                .extraordinaryPrepaymentIneligibleReason(loanTransactionData.extraordinaryPrepaymentIneligibleReason)
+                .nextInstallmentDueAmount(loanTransactionData.nextInstallmentDueAmount)
+                .outstandingPrincipalBalance(loanTransactionData.outstandingPrincipalBalance)
+                .isExtraordinaryPrincipalPrepayment(loanTransactionData.isExtraordinaryPrincipalPrepayment).build();
     }
 
     public static LoanTransactionData loanTransactionDataForCreditTemplate(final LoanTransactionEnumData transactionType,

@@ -92,6 +92,8 @@ import org.apache.fineract.portfolio.loanaccount.exception.LoanDisbursalExceptio
 import org.apache.fineract.portfolio.loanaccount.exception.LoanNotFoundException;
 import org.apache.fineract.portfolio.loanaccount.exception.LoanRepaymentScheduleNotFoundException;
 import org.apache.fineract.portfolio.loanaccount.loanschedule.domain.LoanScheduleType;
+import org.apache.fineract.portfolio.loanaccount.prepayment.domain.LoanExtraordinaryPrepaymentStrategy;
+import org.apache.fineract.portfolio.loanaccount.prepayment.service.LoanExtraordinaryPrepaymentService;
 import org.apache.fineract.portfolio.loanaccount.service.LoanUtilService;
 import org.apache.fineract.portfolio.loanproduct.domain.LoanProduct;
 import org.springframework.lang.NonNull;
@@ -113,6 +115,7 @@ public class LoanTransactionValidatorImpl implements LoanTransactionValidator {
     private final LoanDisbursementValidator loanDisbursementValidator;
     private final CodeValueRepository codeValueRepository;
     private final ConfigurationDomainService configurationDomainService;
+    private final LoanExtraordinaryPrepaymentService loanExtraordinaryPrepaymentService;
 
     private void throwExceptionIfValidationWarningsExist(final List<ApiParameterError> dataValidationErrors) {
         if (!dataValidationErrors.isEmpty()) {
@@ -743,6 +746,7 @@ public class LoanTransactionValidatorImpl implements LoanTransactionValidator {
 
     @Override
     public void validateActivityNotBeforeLastTransactionDate(final Loan loan, final LocalDate activityDate, final LoanEvent event) {
+        this.loanExtraordinaryPrepaymentService.validateNotBlockedByActiveExtraordinaryPrepayment(loan, activityDate);
         if (!(loan.isInterestBearingAndInterestRecalculationEnabled() || loan.loanProduct().isHoldGuaranteeFunds())
                 || !loan.getLoanRepaymentScheduleDetail().getLoanScheduleType().equals(LoanScheduleType.CUMULATIVE)) {
             return;
@@ -1007,6 +1011,25 @@ public class LoanTransactionValidatorImpl implements LoanTransactionValidator {
         final String note = this.fromApiJsonHelper.extractStringNamed("note", element);
         baseDataValidator.reset().parameter("note").value(note).notExceedingLengthOf(1000);
 
+        final String excessPaymentMode = this.fromApiJsonHelper
+                .extractStringNamed(LoanExtraordinaryPrepaymentService.EXCESS_PAYMENT_MODE_PARAM, element);
+        if (StringUtils.isNotBlank(excessPaymentMode)) {
+            baseDataValidator.reset().parameter(LoanExtraordinaryPrepaymentService.EXCESS_PAYMENT_MODE_PARAM).value(excessPaymentMode)
+                    .isOneOfTheseStringValues(List.of(LoanExtraordinaryPrepaymentService.EXCESS_MODE_ADVANCE_INSTALLMENTS,
+                            LoanExtraordinaryPrepaymentService.EXCESS_MODE_EXTRAORDINARY_PRINCIPAL));
+        }
+
+        final String prepaymentStrategy = this.fromApiJsonHelper
+                .extractStringNamed(LoanExtraordinaryPrepaymentService.PREPAYMENT_STRATEGY_PARAM, element);
+        if (StringUtils.isNotBlank(prepaymentStrategy)) {
+            baseDataValidator.reset().parameter(LoanExtraordinaryPrepaymentService.PREPAYMENT_STRATEGY_PARAM).value(prepaymentStrategy)
+                    .isOneOfTheseStringValues(List.of(LoanExtraordinaryPrepaymentStrategy.REDUCE_TERM.name(),
+                            LoanExtraordinaryPrepaymentStrategy.REDUCE_INSTALLMENT.name()));
+        } else if (LoanExtraordinaryPrepaymentService.EXCESS_MODE_EXTRAORDINARY_PRINCIPAL.equalsIgnoreCase(excessPaymentMode)) {
+            baseDataValidator.reset().parameter(LoanExtraordinaryPrepaymentService.PREPAYMENT_STRATEGY_PARAM).value(prepaymentStrategy)
+                    .notBlank();
+        }
+
         validatePaymentDetails(baseDataValidator, element);
         throwExceptionIfValidationWarningsExist(dataValidationErrors);
     }
@@ -1014,7 +1037,8 @@ public class LoanTransactionValidatorImpl implements LoanTransactionValidator {
     protected Set<String> getRepaymentParameters() {
         return new HashSet<>(Arrays.asList("transactionDate", "transactionAmount", "externalId", "note", "locale", "dateFormat",
                 "paymentTypeId", "accountNumber", "checkNumber", "routingCode", "receiptNumber", "bankNumber", "loanId",
-                "numberOfRepayments", "interestRefundCalculation"));
+                "numberOfRepayments", "interestRefundCalculation", LoanExtraordinaryPrepaymentService.EXCESS_PAYMENT_MODE_PARAM,
+                LoanExtraordinaryPrepaymentService.PREPAYMENT_STRATEGY_PARAM));
     }
 
     @Override

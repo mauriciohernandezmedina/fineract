@@ -1038,7 +1038,8 @@ public class LoanRediscountWritePlatformServiceImpl implements LoanRediscountWri
         final BigDecimal initialRate = !rateHistory.isEmpty() ? rateHistory.get(0).getFundingAnnualRate()
                 : obligation.getCurrentFundingRate();
 
-        final List<LoanRediscountInstallment> rebuilt = scheduleCalculator.buildInitialMirrorInstallments(loan, obligation, initialRate);
+        final List<LoanRediscountInstallment> rebuilt = scheduleCalculator.buildInitialMirrorInstallmentsFromObligation(loan, obligation,
+                initialRate);
         syncInstallmentsInPlace(obligation, rebuilt);
         obligation.recomputeDerivedTotals();
 

@@ -1,0 +1,50 @@
+<?xml version="1.1" encoding="UTF-8" standalone="no"?>
+<!--
+
+    Licensed to the Apache Software Foundation (ASF) under one
+    or more contributor license agreements. See the NOTICE file
+    distributed with this work for additional information
+    regarding copyright ownership. The ASF licenses this file
+    to you under the Apache License, Version 2.0 (the
+    "License"); you may not use this file except in compliance
+    with the License. You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing,
+    software distributed under the License is distributed on an
+    "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+    KIND, either express or implied. See the License for the
+    specific language governing permissions and limitations
+    under the License.
+
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.6.xsd">
+
+    <changeSet id="fac-fundevi-extraordinary-principal-prepayment-0007" author="fac-fundevi" context="postgresql">
+        <sql>
+            CREATE TABLE IF NOT EXISTS m_loan_extraordinary_prepayment (
+                id BIGSERIAL PRIMARY KEY,
+                loan_id BIGINT NOT NULL REFERENCES m_loan(id),
+                loan_transaction_id BIGINT NOT NULL UNIQUE REFERENCES m_loan_transaction(id),
+                transaction_date DATE NOT NULL,
+                strategy VARCHAR(30) NOT NULL,
+                target_installment_number INTEGER NOT NULL,
+                extra_principal_amount DECIMAL(19,6) NOT NULL,
+                previous_expected_maturity_date DATE NULL,
+                previous_schedule_snapshot TEXT NOT NULL,
+                is_reversed BOOLEAN NOT NULL DEFAULT FALSE,
+                reversed_on_date DATE NULL,
+                created_on_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_m_loan_ext_prepay_loan_rev_date
+                ON m_loan_extraordinary_prepayment (loan_id, is_reversed, transaction_date);
+
+            CREATE INDEX IF NOT EXISTS idx_m_loan_ext_prepay_tx_id
+                ON m_loan_extraordinary_prepayment (loan_transaction_id);
+        </sql>
+    </changeSet>
+</databaseChangeLog>
